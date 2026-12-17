@@ -125,6 +125,56 @@ impl Ansicht {
             let mut next = None;
             let mut selected = None;
             for v in &idx {
+                if !v.raum.umriss.is_empty() {
+                    let mut line = |x: Pt, y: Pt, farbe: Color32| {
+                        let u = at(x);
+                        let b = at(y);
+                        let delta = b - u;
+                        pen.line_segment(
+                            [u, b],
+                            Stroke::new(
+                                if wahl.as_ref() == Some(&v.token) {
+                                    2_f32
+                                } else {
+                                    1_f32
+                                },
+                                farbe,
+                            ),
+                        );
+                        if let Some(mouse) = pick {
+                            let d = mouse.distance(
+                                u + delta
+                                    * ((mouse - u).dot(delta) / delta.length_sq().max(0.001))
+                                        .clamp(0., 1.),
+                            );
+                            if d < best {
+                                best = d;
+                                next = Some(v.token.clone());
+                            }
+                        }
+                    };
+                    let pts = &v.raum.umriss;
+                    for (&x, &y) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+                        line(
+                            x,
+                            y,
+                            if wahl.as_ref() == Some(&v.token) {
+                                TEAL
+                            } else {
+                                SUB
+                            },
+                        );
+                    }
+                    for (_, x, y) in &v.raum.loecher {
+                        let q = Pt { x: x.x, y: y.y };
+                        let r = Pt { x: y.x, y: x.y };
+                        line(*x, q, WARNUNG);
+                        line(q, *y, WARNUNG);
+                        line(*y, r, WARNUNG);
+                        line(r, *x, WARNUNG);
+                    }
+                    continue;
+                }
                 let u = at(v.a);
                 let b = at(v.b);
                 let delta = b - u;

@@ -369,6 +369,7 @@ mod tests {
         w.projekt.gruppen.push(crate::werk::Gruppe {
             teile: vec![crate::werk::Teil {
                 plan_id: Some("item/1".into()),
+                planraum: Some(p.teile[0].raum.clone()),
                 ..Default::default()
             }],
             ..Default::default()

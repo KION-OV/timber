@@ -13,13 +13,15 @@ pub struct Bezug {
     pub digest: String,
     pub beispiel: bool,
 }
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Pt {
     pub x: f64,
     pub y: f64,
 }
 #[derive(Debug)]
 pub struct Bauteil {
+    pub raum: raum::Raum,
+    pub sill: Option<f64>,
     pub token: String,
     pub art: String,
     pub geschoss: usize,
@@ -47,6 +49,8 @@ pub struct Plan {
 }
 #[derive(Deserialize)]
 struct Header {
+    #[serde(default)]
+    other: Vec<raum::Eintrag>,
     book: Book,
     levels: Vec<Vec<u32>>,
 }
@@ -62,19 +66,9 @@ struct Meta {
     uid: String,
     revision: String,
 }
-#[derive(Deserialize)]
-struct Haus {
-    active: usize,
-    #[serde(default)]
-    datum: Datum,
-}
-#[derive(Deserialize, Default)]
-struct Datum {
-    #[serde(default)]
-    ground: usize,
-    #[serde(default)]
-    names: std::collections::BTreeMap<usize, String>,
-}
+#[path = "raum.rs"]
+pub mod raum;
+use raum::Haus;
 #[derive(Deserialize)]
 struct Teil {
     item: Element,
@@ -88,6 +82,7 @@ struct Element {
     thick: f64,
     height: f64,
     host: u32,
+    sill: Option<f64>,
 }
 fn art(klasse: &str) -> (&str, &str) {
     match klasse {
@@ -187,6 +182,8 @@ impl Plan {
                     },
                     hoehe: wert(&o["hM"]).max(wert(&o["topM"]) * f64::from(k == "walls")),
                     bezug: None,
+                    raum: Default::default(),
+                    sill: None,
                 });
             }
         }
@@ -212,11 +209,9 @@ impl Plan {
         if !(1..=512).contains(&n) || h.book.meta.uid.trim().is_empty() {
             return Err("Projekt- oder Geschosskennung fehlt.".into());
         }
-        let (aktiv, datum) = h
-            .book
-            .house
-            .map(|b| (b.active, b.datum))
-            .unwrap_or_default();
+        let vorhanden = h.book.house.is_some();
+        let haus = h.book.house.unwrap_or_default();
+        let (aktiv, datum) = (haus.active, &haus.datum);
         if aktiv >= n || datum.ground >= n {
             return Err("Unbekanntes aktives Geschoss.".into());
         }
@@ -281,11 +276,14 @@ impl Plan {
                 dicke: e.thick,
                 hoehe: e.height,
                 bezug: row.host.clone(),
+                raum: Default::default(),
+                sill: e.sill,
             })
         }
         if !ids.is_empty() {
             return Err("Der Plan enthält unaufgelöste Referenzen.".into());
         }
+        haus.zuordnen(n, h.other, &mut teile, vorhanden)?;
         let meta = h.book.meta;
         Ok(Self {
             datei: Some(path.to_owned()),

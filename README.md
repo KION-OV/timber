@@ -27,20 +27,13 @@ Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lä
 3. Über **Ausgabe** Stückliste, Druckbericht oder Prüfstand speichern. Eine Werkstattfassung erfordert die separate Signatur der berechtigten Stelle.
 4. Mit **Strg+S** als neue JSON-Datei sichern und über **Öffnen → Fachentwurf** wieder öffnen. Die [Anleitung](docs/Werkplanung.md) erklärt Eingabefelder, Import, Korrekturlauf und Ausgabe.
 
+## Mit Astra arbeiten
+
+Schreibe in der rechten Seitenleiste eine normale Nachricht und drücke Eingabe. Zum Beispiel „Setz das Loch am Riegel einen halben Zentimeter weiter in positiver lokaler X-Richtung.“ Die lokale KI erhält die aktuelle Gruppe, Auswahl und den Gesprächskontext. Bei unklarer Zuordnung antworte im selben Feld. Prüfe die Änderung und ihre Folgen für die Stiftachsen vor der Übernahme. Strg+Z nimmt die Übernahme zurück.
+
 ## Getrenntes Beispiel
 
-Wähle **Öffnen → Campus Lindenhof** oder starte mit `--beispiel`.
-
-1. Öffne H-08 im Beispiel P27. Unter **Einbaulage und Herkunft** stehen Maße, lokale Achsen und der Prüfwert der Einbaulage. Wechsle zwischen Einbaulage, Explosion und Schnitt. Wähle einen Stift im Bild, per Schaltfläche oder über Strg+K und ST-04.
-2. Vier Stifte sind im Träger zugeordnet. Im Schlitzblech fehlen die Daten zu allen vier Gegenbohrungen. Lass Astra einen Prüftext vorbereiten. Unter **Rückgabe an PLAN** kannst du ihn bearbeiten, als lokalen Entwurf übernehmen, ansehen und zurücknehmen.
-3. Wähle **Neue Blechrevision vorbereiten**, dann **Drei Treffer**. Vergleiche die vier Zeilen und übernimm die Revision. ST-04 bleibt offen. Bereite die nächste Revision vor und ergänze die vierte Bohrung. Mit Achse X bleibt sie widersprüchlich. Mit Achse Y und den Sollmaßen passt sie. Ändere zum Toleranztest bei ST-02 den lokalen X-Wert von 140 auf 138 mm. Bei ±1 mm bleibt die Achse offen, bei ±2 mm passt sie.
-4. Übernimm die Korrektur. Der frühere Blechstand bleibt im Vergleich erhalten. Erstelle den Prüftext neu. Bei vier Treffern kannst du mit Namen und Prüfvermerk einen Testauszug festschreiben. Strg+S sichert den gesamten lokalen Stand einschließlich früherer Revisionen. Die reale Werkstatt bleibt gesperrt.
-
-**Entwicklungsgrenze**
-
-Das Beispiel verwendet synthetische Detailmaße. Die geometrische Prüfung umfasst die vier vorgesehenen Stifte am Träger und am Blech. Statik, Randabstände, Schlitzbearbeitung und Fertigungsdaten benötigen eigene Nachweise. [Datenvertrag und Grenzen](docs/Anbindung.md)
-
-Das Beispiel verwendet lokale Regeln. In eigenen Projekten kann zusätzlich ein lokales Modell konfiguriert werden.
+**Öffnen → Campus Lindenhof** oder `--beispiel` zeigt den synthetischen H-08 mit vier Stiften und lokalen Regeln. Die Anzahl ist nur in diesem Übungsfall festgelegt. Für eigene Baugruppen und das freie Astra-Gespräch mit leerem Projekt starten oder einen eigenen Entwurf öffnen.
 
 ## Mit einem PLAN-Projekt arbeiten
 
@@ -51,7 +44,7 @@ Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**
 - **Strg+Z** und **Strg+Y** nehmen Änderungen zurück oder wiederholen sie. Im Textfeld gilt die lokale Textbearbeitung.
 - **F1** öffnet die Hilfe. Bei schmalem Fenster liegen Auswahl und Astra unter **Details**.
 
-Unter **Austausch** kannst du den persönlichen Auftrag aus PLAN auswählen. Die tatsächlichen Zeichenobjekte liefern die Modellgrundlage. Ergänze fehlende Fachangaben unter **Bearbeiten**.
+Bei Format 2 übernimmt timber vorhandene Geschosshöhen, Plattenumrisse, Treppenöffnungen und dauerhafte Objektkennungen. Bezugshöhe und eigene Versätze sind getrennt. Unter **Austausch** kannst du den persönlichen Auftrag aus PLAN auswählen. Die tatsächlichen Zeichenobjekte liefern die Modellgrundlage. Ergänze fehlende Fachangaben unter **Bearbeiten**.
 
 ## Entwickeln und prüfen
 

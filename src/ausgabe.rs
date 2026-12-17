@@ -61,6 +61,14 @@ pub fn rueckgabe(w: &Werk, p: &Plan) -> Result<Value, String> {
         return Err("PLAN-Auftrag geändert.".into());
     }
     let m = &w.projekt;
+    if m.gruppen.iter().flat_map(|g| &g.teile).any(|t| {
+        t.plan_id.as_ref().is_some_and(|id| {
+            p.index(id)
+                .is_none_or(|i| t.planraum.as_ref() != Some(&p.teile[i].raum))
+        })
+    }) {
+        return Err("PLAN-Lage nicht aktuell. Teil neu zuordnen.".into());
+    }
     if m.gruppen.is_empty()
         || r["focus"].as_array().unwrap().iter().any(|id| {
             !m.gruppen
@@ -148,7 +156,7 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
                 zelle(&t.id),
                 zelle(&t.revision),
                 zelle(&t.material),
-                t.ursprung,
+                t.einbau(),
                 t.drehung,
                 if t.holz {
                     format!("{:?}", t.faser)
@@ -157,7 +165,7 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
                 },
                 zelle(t.plan_id.as_deref().unwrap_or("TIMBER"))
             );
-            let form = serde_json::to_string(&t.form).unwrap();
+            let form=serde_json::to_string(&json!({"kontur":t.form,"plan_m":t.planraum,"versatz_mm":t.ursprung,"ersatzZ_mm":t.ersatz_z})).unwrap();
             out += &format!(
                 "{kopf};{};{};Profil und Zuschnitt;{};1;;;;;;;;;;{};{}\r\n",
                 zelle(&t.id),

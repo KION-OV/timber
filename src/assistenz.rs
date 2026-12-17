@@ -1,4 +1,4 @@
-//! Lokaler OpenAI-kompatibler Endpunkt. Nur anonymisierte Werkzeugargumente.
+//! Nur Loopback. Gespräch und aktueller Gruppenkontext bleiben lokal.
 use crate::{anschluss::hash, design::*, plan::Plan, werk::*};
 use eframe::egui::*;
 use serde_json::{json, Value};
@@ -13,6 +13,8 @@ pub struct Assistent {
     modell: String,
     port: String,
     frage: String,
+    dialog: Vec<String>,
+    auswahl: String,
     auftrag: Option<(String, Receiver<Result<Value, String>>)>,
     vorschlag: Option<Vorschlag>,
     meldung: String,
@@ -20,38 +22,52 @@ pub struct Assistent {
 struct Vorschlag {
     stand: String,
     text: String,
+    gruppe: Option<(usize, Gruppe, String)>,
     bohren: Option<(usize, usize, Bohrung)>,
     quelle: String,
 }
 fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Result<Value, String> {
-    let werkzeuge=["rueckfrage","bohrung_vorschlagen"].map(|name|{
- let beschreibung=if name=="rueckfrage"{"Prüfbefunde für Rückfrage erklären"}else{"Für eine offene Zeile einen Bohrentwurf vorschlagen"};
- json!({"type":"function","function":{
- "name":name,"description":beschreibung,
- "parameters":{"type":"object","properties":{"index":{"type":"integer"},"begruendung":{"type":"string"}},"required":["index","begruendung"]}
- }})
- });
-    let mut body = json!({"model":modell,"messages":[
- {"role":"system","content":"Du bist Astra für Holzanschlüsse. Nutze genau ein Werkzeug. Bei fehlenden Gegenbohrungen darfst du eine einzelne Position zur Prüfung vorschlagen. Keine Freigabe und keine erfundenen Maße. Antworte auf Deutsch."},
- {"role":"user","content":format!("Aufgabe: {frage}\nPrüfzeilen ab Index 0: {status:?}")}],
- "tools":werkzeuge,
- "tool_choice":"required","stream":false});
-    // Grat kann auch ohne native Funktionsaufrufe strukturierte Werkzeugwünsche liefern.
+    let mut schema = crate::dialog::schema();
+    let mut bestand = String::new();
+    if let Some(k) = status
+        .first()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+    {
+        let mut ids = std::collections::BTreeSet::from([""]);
+        let mut n = 0;
+        for t in k["teile"].as_array().into_iter().flatten() {
+            if let Some(id) = t["teil"].as_str() {
+                ids.insert(id);
+                let anzahl = t["lokaleBohrungen"].as_array().map_or(0, Vec::len);
+                bestand.push_str(&format!(
+                    "Teil {id:?} hat {anzahl} vorhandene Bohrung(en). "
+                ));
+                for b in t["lokaleBohrungen"].as_array().into_iter().flatten() {
+                    bestand.push_str(&format!(
+                        "Loch {} ist vorhanden, ziel={id:?}, bohrungen=[{}], Start XYZ {} mm. ",
+                        b["kennung"], b["bohrindex"], b["start"]
+                    ));
+                }
+            }
+            n = n.max(t["lokaleBohrungen"].as_array().map_or(0, Vec::len));
+        }
+        for s in k["stifte"].as_array().into_iter().flatten() {
+            if let Some(id) = s[0].as_str() {
+                ids.insert(id);
+            }
+        }
+        schema["properties"]["ziel"]["enum"] = json!(ids);
+        if n > 0 {
+            schema["properties"]["bohrungen"]["items"]["enum"] = json!((0..n).collect::<Vec<_>>());
+        }
+    }
+    let mut body = json!({"model":modell,"messages":[{"role":"system","content":crate::dialog::REGEL},{"role":"user","content":format!("Kontext und Gespräch: {}\nBestand unabhängig von Stiftbefunden: {bestand}\nAktuelle Nachricht: {frage}",status.join("\n"))}],"temperature":0,"max_tokens":400,"stream":false});
     if modell.eq_ignore_ascii_case("grat") {
-        let o = body.as_object_mut().unwrap();
-        o.remove("tools");
-        o.remove("tool_choice");
-        o.insert("temperature".into(), json!(0));
-        o.insert("max_tokens".into(), json!(140));
-        o.insert(
-            "chat_template_kwargs".into(),
-            json!({"enable_thinking":false}),
-        );
-        o.insert("response_format".into(),json!({"type":"json_schema","json_schema":{"name":"werkzeug","strict":true,"schema":{
-          "type":"object","properties":{"name":{"type":"string","enum":["rueckfrage","bohrung_vorschlagen"]},"index":{"type":"integer","minimum":0},"begruendung":{"type":"string","maxLength":160}},
-          "required":["name","index","begruendung"],"additionalProperties":false
-        }}}));
-        body["messages"][0]["content"]=json!("Antworte nur mit einem JSON-Objekt. Felder name (rueckfrage oder bohrung_vorschlagen), index (Zeilennummer ab 0), begruendung (deutscher Satz). Bei fehlenden Bohrdaten darfst du genau eine Bohrung vorschlagen. Keine Freigabe. Keine Maße erfinden.");
+        body["chat_template_kwargs"] = json!({"enable_thinking":false});
+        body["response_format"] = json!({"type":"json_schema","json_schema":{"name":"werkzeug","strict":true,"schema":schema}});
+    } else {
+        body["tools"] = json!([{"type":"function","function":{"name":"werkplanung","description":"Prüfbare lokale Aktion oder Rückfrage","parameters":schema}}]);
+        body["tool_choice"] = json!("required");
     }
     let mut c = Command::new(if cfg!(windows) {
         "C:/Windows/System32/curl.exe"
@@ -71,7 +87,7 @@ fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Res
             "--proto",
             "=http",
             "--max-time",
-            "240",
+            "360",
             "--max-filesize",
             "1048576",
             "--fail",
@@ -96,7 +112,7 @@ fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Res
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(match out.status.code() {
-            Some(28) => "Lokale KI nach vier Minuten ohne Antwort. Auslastung prüfen.",
+            Some(28) => "Lokale KI nach sechs Minuten ohne Antwort. Auslastung prüfen.",
             Some(22) => "Das Modell hat den Werkzeugauftrag abgelehnt.",
             _ => "Lokales Modell nicht erreichbar.",
         }
@@ -127,7 +143,10 @@ fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Res
     let a: Value =
         serde_json::from_str(f["arguments"].as_str().ok_or("Werkzeugargumente fehlen.")?)
             .map_err(|e| e.to_string())?;
-    Ok(json!({"name":f["name"],"index":a["index"],"begruendung":a["begruendung"]}))
+    if f["name"] != "werkplanung" {
+        return Err("Unbekanntes Werkzeug.".into());
+    }
+    Ok(a)
 }
 fn stand(w: &Werk, p: &Plan) -> String {
     hash(&(&p.bezug, &w.projekt, &w.auftrag, &w.text))
@@ -141,6 +160,7 @@ fn werkzeug(w: &Werk, p: &Plan, wert: &Value, quelle: &str) -> Result<Vorschlag,
     let mut v = Vorschlag {
         stand: stand(w, p),
         text: format!("{grund}\n{}", m.bericht(p)),
+        gruppe: None,
         bohren: None,
         quelle: quelle.into(),
     };
@@ -205,13 +225,16 @@ impl Assistent {
                 .trim()
                 .to_owned();
         }
+        if self.modell.is_empty() {
+            self.modell = "grat".into();
+        }
         if self.port.is_empty() {
             self.port = std::env::var("KIONOV_ASTRA_PORT")
                 .ok()
                 .and_then(|v| v.trim().parse::<u16>().ok())
                 .filter(|n| *n != 0)
                 .map(|n| n.to_string())
-                .unwrap_or_default();
+                .unwrap_or_else(|| "18473".into());
         }
     }
     pub fn ohne_kontext(&self) -> Self {
@@ -221,7 +244,15 @@ impl Assistent {
             ..Self::default()
         }
     }
-    pub fn ui(&mut self, ui: &mut Ui, w: &mut Werk, p: &Plan) {
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        w: &mut Werk,
+        p: &Plan,
+        i: usize,
+        wahl: Option<&str>,
+        stift: usize,
+    ) {
         let m = &w.projekt;
         let e = m.fehler(p);
         ui.label(txt(format!(
@@ -264,36 +295,133 @@ impl Assistent {
                 }
             }
         }
-        ui.collapsing("KI auf diesem Rechner",|ui|{
- ui.label(txt("Nur 127.0.0.1 · Lokaler Server ohne Weiterleitung. Gesendet werden Befundarten und deine Anweisung. Keine vertraulichen Angaben eingeben."));
- for (t,x) in [("Port",&mut self.port),("Modellkennung",&mut self.modell),("Anweisung",&mut self.frage)]{ui.add(TextEdit::singleline(x).hint_text(t));}
- if self.auftrag.is_none()&&ui.button("KI-Vorschlag anfordern").clicked(){
- if let Some(port)=self.port.parse::<u16>().ok().filter(|n|*n>0){
- if !self.modell.trim().is_empty()&&!self.frage.trim().is_empty(){
- let (tx,rx)=mpsc::channel();self.auftrag=Some((stand(w,p),rx));self.vorschlag=None;self.meldung.clear();
- let (modell,q,ctx)=(self.modell.clone(),self.frage.clone(),ui.ctx().clone());
- std::thread::spawn(move||{let _=tx.send(anfrage(port,modell,q,funde.into_iter().map(|f|f.status).collect()));ctx.request_repaint();});
- }else{self.meldung="Modell und Anweisung angeben.".into()}
- }else{self.meldung="Gültigen lokalen Port angeben.".into()}
- }
+        let kontext = crate::dialog::kontext(w, i, wahl, stift);
+        let key = hash(&(i, wahl, stift));
+        if self.auswahl != key {
+            self.auftrag = None;
+            self.dialog.clear();
+            self.vorschlag = None;
+            self.auswahl = key.clone();
+        }
+        ui.separator();
+        ui.label(bold("Mit Astra sprechen", 14.));
+        ui.collapsing("Lokales Modell",|ui|{
+ ui.label(txt("Nur 127.0.0.1 · Lokaler Server ohne Weiterleitung. Anfrage, Gespräch, Auswahl und Fachwerte der Gruppe werden lokal verarbeitet."));
+ ui.add(TextEdit::singleline(&mut self.port).hint_text("Port"));
+ ui.add(TextEdit::singleline(&mut self.modell).hint_text("Modell"));
  });
+        for s in &self.dialog {
+            ui.label(txt(s));
+        }
+        let edit = ui.add(
+            TextEdit::singleline(&mut self.frage)
+                .hint_text("Was möchtest du ändern oder prüfen?")
+                .desired_width(f32::INFINITY),
+        );
+        if self.auftrag.is_none()
+            && (ui.button("Astra fragen").clicked()
+                || edit.lost_focus() && ui.input(|a| a.key_pressed(Key::Enter)))
+        {
+            if let Some(port) = self.port.parse::<u16>().ok().filter(|n| {
+                *n > 0 && !self.modell.trim().is_empty() && !self.frage.trim().is_empty()
+            }) {
+                if kontext.len() > 24000
+                    || w.projekt.gruppen.get(i).is_some_and(|g| {
+                        g.teile.len() > 40
+                            || g.stifte.len() > 60
+                            || g.teile.iter().any(|t| t.bohrungen.len() > 60)
+                    })
+                {
+                    self.meldung = "Gruppe zu umfangreich. Bitte kleinere Baugruppe wählen.".into();
+                } else {
+                    let (tx, rx) = mpsc::channel();
+                    self.auftrag = Some((hash(&(stand(w, p), &key)), rx));
+                    self.meldung.clear();
+                    let (modell, q, ctx) = (
+                        self.modell.clone(),
+                        std::mem::take(&mut self.frage),
+                        ui.ctx().clone(),
+                    );
+                    let mut info = vec![kontext];
+                    info.extend(
+                        self.dialog
+                            .iter()
+                            .skip(self.dialog.len().saturating_sub(8))
+                            .cloned(),
+                    );
+                    self.dialog.push(format!("Du · {q}"));
+                    self.vorschlag = None;
+                    std::thread::spawn(move || {
+                        let _ = tx.send(anfrage(port, modell, q, info));
+                        ctx.request_repaint();
+                    });
+                }
+            } else {
+                self.meldung="Lokales Modell, Port und Nachricht angeben. Manuelle Bearbeitung bleibt verfügbar.".into()
+            }
+        }
         if let Some((id, rx)) = &self.auftrag {
+            ui.label(txt("Astra prüft die Anfrage lokal …"));
             if let Ok(result) = rx.try_recv() {
-                match result.and_then(|v| {
-                    if *id == stand(w, p) {
-                        werkzeug(w, p, &v, "Lokale KI")
-                    } else {
-                        Err("Projekt geändert. Antwort verworfen.".into())
+                let v = result.and_then(|v| {
+                    if *id != hash(&(stand(w, p), &key)) {
+                        return Err("Auswahl oder Projekt geändert. Antwort verworfen.".into());
                     }
-                }) {
-                    Ok(v) => self.vorschlag = Some(v),
-                    Err(e) => self.meldung = e,
+                    let op = v["name"].as_str().unwrap_or("");
+                    let grund = v["begruendung"].as_str().unwrap_or("").to_string();
+                    match op {
+                        "fragen" => Err(if grund.is_empty() {
+                            "Welches Teil und welches Maß meinst du?".into()
+                        } else {
+                            grund
+                        }),
+                        "pruefen" => Err(crate::dialog::bericht(w, p)),
+                        "rueckfrage" | "bohrung_vorschlagen" => {
+                            let a = werkzeug(w, p, &v, "Lokale KI")?;
+                            if a.bohren.as_ref().is_some_and(|(k, _, _)| *k != i) {
+                                return Err(
+                                    "Welche Position der aktuellen Gruppe meinst du?".into()
+                                );
+                            }
+                            Ok(a)
+                        }
+                        _ => {
+                            let g = m
+                                .gruppen
+                                .get(i)
+                                .ok_or("Bitte zuerst eine Baugruppe auswählen.")?;
+                            let (neu, delta) = crate::dialog::aendern(g, &v)?;
+                            Ok(Vorschlag {
+                                stand: stand(w, p),
+                                text: grund,
+                                gruppe: Some((i, neu, delta)),
+                                bohren: None,
+                                quelle: "Lokale KI".into(),
+                            })
+                        }
+                    }
+                });
+                match v {
+                    Ok(a) => {
+                        self.dialog.push(format!(
+                            "Astra · {} {}",
+                            a.text,
+                            a.gruppe.as_ref().map(|x| x.2.as_str()).unwrap_or("")
+                        ));
+                        self.vorschlag = Some(a)
+                    }
+                    Err(e) => self.dialog.push(format!("Astra · {e}")),
                 }
                 self.auftrag = None;
-            } else if ui.button("KI-Antwort verwerfen").clicked() {
+            } else if ui.button("Antwort verwerfen").clicked() {
                 self.auftrag = None;
                 self.meldung = "Antwort verworfen.".into()
             }
+        }
+        if !self.dialog.is_empty() && ui.button("Gespräch löschen").clicked() {
+            self.dialog.clear();
+            self.auftrag = None;
+            self.vorschlag = None;
         }
         if let Some(v) = &mut self.vorschlag {
             ui.label(bold(format!("Vorschau · {}", v.quelle), 14.));
@@ -303,6 +431,21 @@ impl Assistent {
                     .desired_width(f32::INFINITY),
             );
             let mut ok = !v.text.trim().is_empty() && v.stand == stand(w, p);
+            if let Some((i, g, delta)) = &v.gruppe {
+                ui.label(delta.as_str());
+                if let Some(old) = m.gruppen.get(*i) {
+                    let alt = old.funde();
+                    for (vor, nach) in alt.iter().zip(g.funde()) {
+                        ui.label(txt(format!(
+                            "{} / {} · {} → {}",
+                            nach.stift, nach.teil, vor.status, nach.status
+                        )));
+                    }
+                }
+                ui.label(txt(
+                    "Korrekturen als Antwort eingeben. Die Vorschau ist noch nicht übernommen.",
+                ));
+            }
             if let Some((i, j, b)) = &mut v.bohren {
                 crate::werk_ui::bohrung(ui, b);
                 if let Some(g) = m.gruppen.get(*i) {
@@ -333,6 +476,11 @@ impl Assistent {
             {
                 match p.aktuell() {
                     Ok(()) => {
+                        if let Some((i, g, _)) = &v.gruppe {
+                            w.projekt.gruppen[*i] = g.clone();
+                            w.projekt.pruefer.clear();
+                            w.projekt.nachweis.clear();
+                        }
                         if let Some((i, j, b)) = &v.bohren {
                             w.projekt.gruppen[*i].teile[*j].bohrungen.push(b.clone());
                             w.projekt.gruppen[*i].teile[*j].bohrbild_vollstaendig = false;
@@ -341,6 +489,8 @@ impl Assistent {
                         }
                         w.text = v.text.clone();
                         w.rueckgabe = None;
+                        self.dialog
+                            .push("Astra · Änderung lokal übernommen.".into());
                         self.vorschlag = None;
                         self.meldung = "Lokal übernommen. Keine Freigabe.".into()
                     }
@@ -363,17 +513,43 @@ mod tests {
         if std::env::var("TIMBER_GRAT_PRUEFEN").as_deref() != Ok("1") {
             return;
         }
-        let v = anfrage(
-            18473,
-            "grat".into(),
-            "Verwende das Werkzeug rueckfrage, Index 0. Die Achse ist versetzt.".into(),
-            vec!["Versatz".into()],
-        )
-        .unwrap();
-        let p = Plan::neu();
-        let w = Werk::default();
-        let v = werkzeug(&w, &p, &v, "Grat").unwrap();
-        assert!(v.bohren.is_none());
+        let mut w = Werk::default();
+        let mut g = Gruppe {
+            id: "Nord".into(),
+            ..Default::default()
+        };
+        g.teile.push(Teil {
+            id: "Riegel".into(),
+            mass: [200., 60., 80.],
+            lage_bestaetigt: true,
+            bohrungen: vec![Bohrung {
+                id: "B".into(),
+                achse: Achse {
+                    start: [30., 0., 40.],
+                    richtung: [0., 1., 0.],
+                    durchmesser: 10.,
+                    laenge: 60.,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        w.projekt.gruppen.push(g);
+        let frage="Das Loch sitzt zu nah am Anfang. Kannst du es bitte einen halben Zentimeter weiter in positiver lokaler X-Richtung setzen?";
+        let mut info = vec![crate::dialog::kontext(&w, 0, None, 0)];
+        let mut v = anfrage(18473, "grat".into(), frage.into(), info.clone()).unwrap();
+        if v["name"] == "fragen" {
+            let antwort = v["begruendung"].as_str().unwrap();
+            assert!(!antwort.trim().is_empty());
+            println!("Rückfrage von Grat · {antwort}");
+            info.push(format!("Du · {frage}"));
+            info.push(format!("Astra · {antwort}"));
+            v=anfrage(18473,"grat".into(),"Ja, bitte zeig mir die Verschiebung des einzigen Lochs am Riegel wie beschrieben als Vorschau.".into(),info).unwrap();
+        }
+        assert_eq!(v["name"], "verschieben", "{v}");
+        let (g, _) = crate::dialog::aendern(&w.projekt.gruppen[0], &v)
+            .unwrap_or_else(|e| panic!("{e} · {v}"));
+        assert_eq!(g.teile[0].bohrungen[0].achse.start, [35., 0., 40.]);
     }
     #[test]
     fn lokale_werkzeugantwort() {
@@ -408,8 +584,8 @@ mod tests {
             let mut buf = vec![0; len];
             stream.read_exact(&mut buf).unwrap();
             let body: Value = serde_json::from_slice(&buf).unwrap();
-            assert_eq!(body["tools"][0]["function"]["name"], "rueckfrage");
-            let r=json!({"choices":[{"message":{"tool_calls":[{"function":{"name":"rueckfrage","arguments":json!({"index":0,"begruendung":"Test"}).to_string()}}]}}]}).to_string();
+            assert_eq!(body["tools"][0]["function"]["name"], "werkplanung");
+            let r=json!({"choices":[{"message":{"tool_calls":[{"function":{"name":"werkplanung","arguments":json!({"name":"rueckfrage","index":0,"begruendung":"Test"}).to_string()}}]}}]}).to_string();
             write!(
                 client,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",

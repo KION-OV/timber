@@ -4,7 +4,7 @@
 
 Der lokale Leser öffnet einen gespeicherten Stand im SQLite-Format 2. Die Verbindung ist schreibgeschützt. Header, Schema, Revision und SHA-256-Prüfwerte der Daten werden geprüft. Die Objektverweise müssen mit den Ebenen und den zugehörigen Wänden übereinstimmen. Ein fremdes Format, eine unvollständige Zuordnung oder beschädigte Prüfdaten führen zu einer Fehlermeldung. Der bisher geöffnete Stand bleibt verfügbar.
 
-Je Ebene zeigt die Fachansicht „Geometrie für die Anschlussplanung“. Grundlage sind die übernommenen Zeichenobjekte. Material und Anschlüsse liegen noch nicht vor. Die Anzeige macht keine Annahmen zu unbekannten fachlichen Eigenschaften.
+Je Ebene zeigt die Fachansicht „Geometrie für die Anschlussplanung“. Grundlage sind die übernommenen Zeichenobjekte und die im Projektkopf registrierten Geschossplatten, Bodenaufbauten und Dachplatten. Die Höhen folgen dem PLAN-Datum. Treppenöffnungen betreffen die Platte über dem Antritt. Quelle und lokaler Versatz sind getrennt. Material und Anschlüsse liegen noch nicht vor. Die Anzeige macht keine Annahmen zu unbekannten fachlichen Eigenschaften.
 
 Der Arbeitsentwurf im Format `kionov.fach/1` enthält Modul, Projekt, Revision, Prüfwert und Bearbeitungszustand. Ein anderer Quellstand wird beim Laden abgewiesen. Speichern verwendet einen neuen Namen und prüft das Ergebnis durch Wiederlesen. Die Quelle bleibt unverändert. Zwischenstände sind lokal. Eine Serververbindung ist nicht erforderlich.
 
@@ -45,7 +45,7 @@ Baugruppen, Detailverweise, Fehlstellen und vorgeschlagene Bauteiländerungen.
 4. Betroffene Objekte markieren, die vorgeschlagene Änderung erklären und Korrekturen zulassen. Übernehmen und Rücknahme protokollieren.
 5. Nur eine berechtigte Person entscheidet über die Weitergabe. Das Ergebnis muss erneut gegen den Ausgangsstand geprüft werden. Einen identischen Auftrag höchstens einmal anwenden.
 
-In eigenen Projekten übernimmt [assistenz.rs](../src/assistenz.rs) die Vorschau aus lokalen Regeln oder lokalen KI-Werkzeugaufrufen. Es gibt keine automatische Weitergabe.
+In eigenen Projekten verarbeitet [dialog.rs](../src/dialog.rs) die lokal erkannten Absichten aus dem Gespräch. [assistenz.rs](../src/assistenz.rs) trennt lokale Regeln und Modellaufrufe und zeigt die Vorschau vor der Übernahme. Es gibt keine automatische Weitergabe.
 
 
 ## Katalogbeispiel H-08 · TIMBER-01 bis TIMBER-04

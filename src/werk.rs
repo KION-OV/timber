@@ -58,7 +58,7 @@ daten!(Bohrung {
     quelle: String,
     achse: Achse
 });
-daten!(Teil{#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
+daten!(Teil{#[serde(default)] planraum:Option<crate::plan::raum::Raum>,#[serde(default)] ersatz_z:Option<f64>,#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
 daten!(Stift{id:String,revision:String,typ:String,achse:Achse,teile:Vec<String>});
 daten!(Gruppe{id:String,revision:String,toleranz:Option<f64>,teile:Vec<Teil>,stifte:Vec<Stift>});
 daten!(Projekt{name:String,gruppen:Vec<Gruppe>,nachweis:String,pruefer:String});
@@ -87,15 +87,40 @@ impl Achse {
     }
 }
 impl Teil {
+    pub fn basis(&self) -> Option<V> {
+        match (&self.plan_id, &self.planraum) {
+            (Some(_), Some(r)) => Some([
+                r.a.x * 1000.,
+                r.a.y * 1000.,
+                r.basis.map(|x| x * 1000.).or(self.ersatz_z)?,
+            ]),
+            (None, None) => Some([0.; 3]),
+            _ => None,
+        }
+    }
+    pub fn einbau(&self) -> V {
+        add(self.basis().unwrap_or_default(), self.ursprung)
+    }
+    pub fn verknuepfen(&mut self, id: String, r: crate::plan::raum::Raum) {
+        let vorher = self.einbau();
+        self.plan_id = Some(id);
+        self.planraum = Some(r);
+        self.ersatz_z = None;
+        self.ursprung = sub(vorher, self.basis().unwrap_or_default());
+        self.lage_bestaetigt = false;
+        self.bohrbild_vollstaendig = false;
+    }
+
     pub fn ort(&self, v: V) -> V {
-        add(self.ursprung, rotate(v, self.drehung, false))
+        add(self.einbau(), rotate(v, self.drehung, false))
     }
     pub fn lokal(&self, v: V) -> V {
-        rotate(sub(v, self.ursprung), self.drehung, true)
+        rotate(sub(v, self.einbau()), self.drehung, true)
     }
     pub fn geometrie(&self) -> bool {
         self.lage_bestaetigt
             && self.form_ok()
+            && self.basis().is_some_and(v_ok)
             && v_ok(self.ursprung)
             && v_ok(self.drehung)
             && self.mass.iter().all(|&n| gut(n) && n > 0.)
@@ -262,8 +287,11 @@ impl Gruppe {
                     t.id
                 ));
             }
-            if t.plan_id.as_ref().is_some_and(|id| p.index(id).is_none()) {
-                e.push(format!("{} · PLAN-Bezug fehlt", t.id));
+            if t.plan_id.as_ref().is_some_and(|id| {
+                p.index(id)
+                    .is_none_or(|i| Some(&p.teile[i].raum) != t.planraum.as_ref())
+            }) {
+                e.push(format!("{} · PLAN-Bezug fehlt oder ist veraltet", t.id));
             }
             if !eindeutig(t.bohrungen.iter().map(|b| b.id.as_str()))
                 || t.bohrungen

@@ -109,6 +109,13 @@ pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
                     "PLAN-Objekt {id} fehlt im aktuellen Stand. Manuell neu zuordnen."
                 ));
             }
+            let neu = crate::werk_ui::aus_plan(p, id)?;
+            if t.planraum.is_none() {
+                t.verknuepfen(id.clone(), neu.planraum.unwrap());
+            } else if t.planraum != neu.planraum {
+                t.planraum = neu.planraum;
+                t.ersatz_z = None;
+            }
             t.lage_bestaetigt = false;
             t.bohrbild_vollstaendig = false;
         }

@@ -109,7 +109,35 @@ fn teil(ui: &mut Ui, t: &mut Teil) {
         vektor(ui, "Faser lokal", &mut t.faser);
     }
     vektor(ui, "Länge / Breite / Höhe", &mut t.mass);
-    vektor(ui, "Ursprung", &mut t.ursprung);
+    if let Some(r) = &t.planraum {
+        ui.label(txt(r.beschreibung()));
+        if r.basis.is_none() {
+            let mut on = t.ersatz_z.is_some();
+            if ui
+                .checkbox(&mut on, "Fehlende Bezugshöhe manuell ergänzen")
+                .changed()
+            {
+                t.ersatz_z = on.then_some(0.);
+                t.lage_bestaetigt = false;
+            }
+            if let Some(z) = &mut t.ersatz_z {
+                if ui.add(DragValue::new(z).suffix(" mm")).changed() {
+                    t.lage_bestaetigt = false;
+                }
+            }
+        }
+        vektor(
+            ui,
+            "Versatz zur PLAN-Referenz in Projektachsen",
+            &mut t.ursprung,
+        );
+        if t.basis().is_some() {
+            ui.label(txt(format!("Einbau XYZ {:.2?} mm", t.einbau())));
+        }
+    } else {
+        vektor(ui, "Ursprung", &mut t.ursprung);
+    }
+
     vektor(ui, "Drehung °", &mut t.drehung);
     form(ui, t);
     if lage != (t.mass, t.drehung, t.ursprung) {
@@ -172,17 +200,39 @@ fn stift(ui: &mut Ui, s: &mut Stift, teile: &[Teil]) {
             || !ui.button(format!("Offenen Bezug {id} entfernen")).clicked()
     });
 }
-fn aus_plan(p: &Plan, id: &str) -> Result<Teil, String> {
+pub(crate) fn aus_plan(p: &Plan, id: &str) -> Result<Teil, String> {
     let t = &p.teile[p.index(id).ok_or("PLAN-Objekt fehlt.")?];
     let mut teil = Teil {
         id: id.into(),
         plan_id: Some(id.into()),
+        planraum: Some(t.raum.clone()),
         revision: p.bezug.revision.clone(),
         ..Default::default()
     };
-    if t.laenge() > 0. {
+    if !t.raum.umriss.is_empty() {
+        teil.mass = [
+            t.hoehe * 1000.,
+            (t.b.x - t.a.x) * 1000.,
+            (t.b.y - t.a.y) * 1000.,
+        ];
+        teil.drehung = [0., -90., -90.];
+        teil.form.yz = t
+            .raum
+            .umriss
+            .iter()
+            .map(|q| [(q.x - t.a.x) * 1000., (q.y - t.a.y) * 1000.])
+            .collect();
+        for (token, a, b) in &t.raum.loecher {
+            teil.form.abtrag.push(crate::kontur::Abtrag {
+                id: token.clone().unwrap_or_default(),
+                schlitz: false,
+                start: [0., (a.x - t.a.x) * 1000., (a.y - t.a.y) * 1000.],
+                mass: [teil.mass[0], (b.x - a.x) * 1000., (b.y - a.y) * 1000.],
+            });
+        }
+    } else if t.laenge() > 0. {
         teil.mass = [t.laenge() * 1000., t.dicke * 1000., t.hoehe * 1000.];
-        teil.ursprung = [t.a.x * 1000., t.a.y * 1000., 0.];
+
         teil.drehung[2] = (t.b.y - t.a.y).atan2(t.b.x - t.a.x).to_degrees();
     }
     Ok(teil)
@@ -204,10 +254,18 @@ fn teile(ui: &mut Ui, g: &mut Gruppe, p: &Plan, wahl: Option<&str>) {
                         .button(format!("Mit PLAN-Objekt {id} verknüpfen"))
                         .clicked()
                     {
-                        t.plan_id = Some(id.into());
-                        t.lage_bestaetigt = false;
+                        if let Some(i)=p.index(id){t.verknuepfen(id.into(),p.teile[i].raum.clone());}
                     }
                 }
+                if let Some(id)=&t.plan_id{
+ if let Some(i)=p.index(id){if t.planraum.as_ref()!=Some(&p.teile[i].raum)&&ui.button("PLAN-Bezug bei gleicher Einbaulage aktualisieren").clicked(){t.verknuepfen(id.clone(),p.teile[i].raum.clone());}}
+ }
+                if let Some(id)=&t.plan_id{
+ if ui.button("Maße und Orientierung erneut aus PLAN holen").on_hover_text("Ersetzt Rohmaße, Drehung und Plattenprofil. Lokale Versätze und Bohrungen bleiben erhalten.").clicked(){
+ if let Ok(neu)=aus_plan(p,id){t.mass=neu.mass;t.drehung=neu.drehung;
+ if neu.planraum.as_ref().is_some_and(|r|!r.umriss.is_empty()){t.form=neu.form;}
+ t.planraum=neu.planraum;t.lage_bestaetigt=false;t.bohrbild_vollstaendig=false;}
+ }}
                 teil(ui, t);
                 if ui.button("Teil entfernen").clicked() {
                     del = Some(i)
@@ -244,7 +302,7 @@ fn teile(ui: &mut Ui, g: &mut Gruppe, p: &Plan, wahl: Option<&str>) {
                 g.teile.push(t);
             }
         }
-        ui.label(txt("PLAN liefert Zeichnungsachsen in m. Bezugsecke, Höhe, Z-Lage, Drehsinn und Material vor Bestätigung ergänzen."));
+        ui.label(txt("PLAN liefert Referenz und Achsen in m. Bezugsecke, Drehsinn, Maße und fehlende Angaben vor Bestätigung prüfen."));
     }
     ui.separator();
     del = None;
@@ -294,6 +352,9 @@ fn meldung(e: Result<(), String>) -> String {
     }
 }
 impl Editor {
+    pub fn stiftauswahl(&self) -> usize {
+        self.kamera.stift
+    }
     pub fn projektwechsel(&mut self) {
         *self = Self {
             assist: self.assist.ohne_kontext(),
@@ -629,6 +690,18 @@ impl Editor {
                 a.fehler(p).len()
             ));
             let vorher = w.projekt.funde();
+            for t in a
+                .gruppen
+                .iter()
+                .flat_map(|g| &g.teile)
+                .filter(|t| t.planraum.is_some() && !t.lage_bestaetigt)
+            {
+                ui.label(txt(format!(
+                    "{} · räumliche Zuordnung prüfen · {}",
+                    t.id,
+                    t.planraum.as_ref().unwrap().beschreibung()
+                )));
+            }
             for f in a.funde() {
                 let status = vorher
                     .iter()

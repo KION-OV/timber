@@ -838,6 +838,9 @@ impl App {
             ui.label(title(&v.art, 20.));
             ui.label(txt(&v.token));
             textzeile(ui, "Ebene", &self.plan.ebenen[v.geschoss]);
+            if !self.plan.bezug.beispiel {
+                ui.label(txt(v.raum.beschreibung()));
+            }
             if v.laenge() > 0. && v.art != "Decke" {
                 textzeile(ui, "Länge", &format!("{} m", zahl(v.laenge(), 3)));
             }
@@ -896,7 +899,15 @@ impl App {
         });
         if !self.plan.bezug.beispiel {
             let alt = self.stand.clone();
-            self.editor.assist.ui(ui, &mut self.stand.werk, &self.plan);
+            let stift = self.editor.stiftauswahl();
+            self.editor.assist.ui(
+                ui,
+                &mut self.stand.werk,
+                &self.plan,
+                self.editor.gruppe,
+                self.wahl.as_deref(),
+                stift,
+            );
             if self.stand != alt {
                 self.merke(alt, "Astra · Vorschlag übernehmen")
             }

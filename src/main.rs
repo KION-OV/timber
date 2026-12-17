@@ -9,6 +9,7 @@ mod auswertung;
 mod bericht;
 mod design;
 mod detail;
+mod dialog;
 mod entwurf;
 mod fach;
 mod kontur;
