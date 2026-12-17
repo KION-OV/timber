@@ -1,0 +1,42 @@
+[
+  {
+    "code": "TIMBER-01",
+    "product": "KIONOV.timber",
+    "title": "Bauteile zusammenführen",
+    "detail": "Lokale Koordinaten, Faserorientierung, Geometrie und Einbaulage pro Teil erfassen. Explosionsversatz getrennt speichern.",
+    "accept": "Umschalten zwischen drei Ansichten verändert weder Transformationshash noch Länge, Stückzahl oder Prüfergebnis.",
+    "source": "PLAN · selectionWithContext",
+    "order": 1,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "TIMBER-02",
+    "product": "KIONOV.timber",
+    "title": "Bohrungen abgleichen",
+    "detail": "Jede Achse gegen zugehörige Gegenstücke prüfen. Fehlende Bearbeitungsdaten von bestätigten geometrischen Abweichungen trennen.",
+    "accept": "H-08 enthält vier Stifte ohne zugeordnete Gegenbohrung im gelieferten Blechmodell. Vier offene Achsen ergeben eine gebündelte Rückfrage. Die Werkstattfreigabe bleibt blockiert.",
+    "source": "PLAN · selectionWithContext",
+    "order": 2,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "TIMBER-03",
+    "product": "KIONOV.timber",
+    "title": "Astra und Korrekturlauf",
+    "detail": "Referenzierte Rückfrage mit Schnitt und Teileliste erzeugen. Neues Blech mit alter Revision vergleichen.",
+    "accept": "Drei passende Bohrungen ergeben einen offenen Punkt. Eine vierte Bohrung mit falscher Achse gilt nicht als Treffer. Nur vier passende Zuordnungen schließen diese geometrische Prüfung ab.",
+    "source": "PLAN · selectionWithContext",
+    "order": 3,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "TIMBER-04",
+    "product": "KIONOV.timber",
+    "title": "Stückliste und Freigabe",
+    "detail": "Kennungen und Teilrevisionen in einem Auszug erhalten. Fehlende Freigaben als Sperre ausgeben.",
+    "accept": "Ein vollständig zugeordnetes Bohrbild gibt die Fertigung nicht selbst frei. Nach expliziter Prüfung erzeugt die verantwortliche Rolle den bezeichneten Stand.",
+    "source": "PLAN · selectionWithContext",
+    "order": 4,
+    "state": "Vorgeschlagen"
+  }
+]
