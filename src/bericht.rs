@@ -88,6 +88,38 @@ pub fn bericht(w: &Werk, p: &Plan) -> String {
         }
         out.push_str("</table>");
         let f = g.funde();
+        for t in &g.teile {
+            let _ = write!(
+                out,
+                "<p>{} · Profil YZ {:?} · Anfang {:?} · Ende {:?}</p>",
+                html(&t.id),
+                t.profil(),
+                t.form.anfang,
+                t.form.ende
+            );
+            for r in &t.form.abtrag {
+                let _ = write!(
+                    out,
+                    "<p>{} {} · Start {:?} · Maße {:?}</p>",
+                    if r.schlitz { "Schlitz" } else { "Ausklinkung" },
+                    html(&r.id),
+                    r.start,
+                    r.mass
+                );
+            }
+            for b in &t.bohrungen {
+                let _ = write!(
+                    out,
+                    "<p>{} {} · Start {:?} · Richtung {:?} · Ø {} × {}</p>",
+                    if b.sack { "Sackbohrung" } else { "Durchgang" },
+                    html(&b.id),
+                    b.achse.start,
+                    b.achse.richtung,
+                    b.achse.durchmesser,
+                    b.achse.laenge
+                );
+            }
+        }
         for s in &g.stifte {
             let _=write!(out,"<section><h3>{} · {} · {} · Ø {} × {}</h3><p>Start {:?} · Richtung {:?}</p>{}<small>Projektion normal zur gewählten Stiftachse. Dunkel zeigt die Stifte, Türkis die Bohransätze der betroffenen Teile. Symbole vergrößert.</small>",html(&s.id),html(&s.revision),html(&s.typ),s.achse.durchmesser,s.achse.laenge,s.achse.start,s.achse.richtung,bild(g,s));
             for x in f.iter().filter(|x| x.stift == s.id) {

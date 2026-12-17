@@ -11,6 +11,7 @@ mod design;
 mod detail;
 mod entwurf;
 mod fach;
+mod kontur;
 mod kplan;
 mod plan;
 mod profil;

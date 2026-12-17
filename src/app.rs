@@ -200,6 +200,11 @@ impl App {
         };
         if let Some(s) = s {
             let vorher = std::mem::replace(&mut self.stand, s.vorher);
+            for id in &vorher.werk.ausgaben {
+                if !self.stand.werk.ausgaben.contains(id) {
+                    self.stand.werk.ausgaben.push(id.clone());
+                }
+            }
             // Eine bereits kopierte Rückgabe kann Undo nicht aus der Zwischenablage holen.
             if let (Some(alt), Some(neu)) = (&vorher.fach, &mut self.stand.fach) {
                 if alt.kopiert.is_some() {

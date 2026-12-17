@@ -88,28 +88,34 @@ impl Kamera {
                 [0.; 3]
             };
             let ort = |p| add(t.ort(p), off);
-            let ecken: [V; 8] = std::array::from_fn(|k| {
-                ort(std::array::from_fn(|j| {
-                    if k & (1 << j) == 0 {
-                        0.
-                    } else {
-                        t.mass[j]
-                    }
-                }))
-            });
             let col = if t.holz {
                 Color32::from_rgb(161, 110, 57)
             } else {
                 SUB
             };
-            for (k, a) in ecken.iter().enumerate() {
-                for bit in [1, 2, 4] {
-                    if k & bit == 0 {
-                        linien.push((*a, ecken[k | bit], col, 1.3));
+            let profil = t.profil();
+            for (i, q) in profil.iter().enumerate() {
+                let [a, b] = t.stirn(*q).map(ort);
+                let [u, v] = t.stirn(profil[(i + 1) % profil.len()]).map(ort);
+                linien.extend([(a, b, col, 1.3), (a, u, col, 1.3), (b, v, col, 1.3)]);
+            }
+            namen.push((ort(t.stirn(profil[0])[0]), t.id.clone()));
+            for r in &t.form.abtrag {
+                let ecken: [V; 8] = std::array::from_fn(|k| {
+                    ort(add(
+                        r.start,
+                        std::array::from_fn(|j| if k & (1 << j) == 0 { 0. } else { r.mass[j] }),
+                    ))
+                });
+                for (k, a) in ecken.iter().enumerate() {
+                    for bit in [1, 2, 4] {
+                        if k & bit == 0 {
+                            linien.push((*a, ecken[k | bit], WARNUNG, 1.8));
+                        }
                     }
                 }
+                namen.push((ecken[0], r.id.clone()));
             }
-            namen.push((ecken[0], t.id.clone()));
             if t.holz {
                 if let Some(d) = unit(t.faser) {
                     let center = mul(t.mass, 0.5);
@@ -123,6 +129,10 @@ impl Kamera {
                     let a = ort(b.achse.start);
                     let z = ort(b.achse.ende());
                     linien.push((a, z, TEAL, 2.));
+                    if b.sack {
+                        namen.push((z, format!("{} · Sack {:.1}", b.id, b.achse.laenge)));
+                        kreise.push((z, 2., WARNUNG));
+                    }
                     kreise.push((a, b.achse.durchmesser / 2., TEAL));
                 }
             }

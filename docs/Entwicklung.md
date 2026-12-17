@@ -24,6 +24,8 @@ Aus [KIONOV.plan, Stand bf3fb6e](https://github.com/KION-OV/plan/tree/bf3fb6e9d3
 
 Eigene Projekte und PLAN-Entwürfe laufen über [werk.rs](../src/werk.rs), [werk_ui.rs](../src/werk_ui.rs) und [zeichnung.rs](../src/zeichnung.rs). [assistenz.rs](../src/assistenz.rs) kapselt Vorschläge, [ausgabe.rs](../src/ausgabe.rs) prüft die Berechtigungen und [bericht.rs](../src/bericht.rs) erzeugt den Druckbericht. Die getrennte Beispielansicht nutzt weiterhin fach.rs, anschluss.rs und detail.rs.
 
+[kontur.rs](../src/kontur.rs) berechnet die Schnittintervalle im lokalen Teil. Für einen ausdrücklich angeforderten lokalen Grat-Test aktiviert die Umgebungsvariable `TIMBER_GRAT_PRUEFEN=1` einen synthetischen Aufruf auf Port 18473. Im Normalbetrieb erfolgt kein automatischer Aufruf.
+
 ## Windows
 
 Mit vollständigem Rust- und C-Werkzeugsatz funktionieren die Cargo-Befehle aus der [Startanleitung](../README.md). Alternativ reicht in PowerShell `./Bauen.ps1 test`, anschließend `./Bauen.ps1 start`. Der Schalter `-Offline` setzt einen vorbereiteten Cargo-Cache voraus.
@@ -40,6 +42,6 @@ Die Sichtprobe in diesem Repository stammt aus der nativen Windows-Anwendung. Di
 
 ## Grenzen des aktuellen Stands
 
-Die [Werkplanung](Werkplanung.md) unterstützt variable Baugruppen mit quaderförmigen Teilen und geraden Durchgangsbohrungen. Statik, Randabstände und Fertigungsdaten benötigen eigene Nachweise.
+Die [Werkplanung](Werkplanung.md) unterstützt variable Baugruppen mit polygonalen Profilen, Schrägschnitten, Schlitzen, Ausklinkungen und geraden Durchgangs- oder Sackbohrungen. Statik, Randabstände und Fertigungsdaten benötigen eigene Nachweise.
 
 Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele keinen Netzzugriff. Aus Quellstand und Nutzertexten können vertrauliche Daten in einem selbst gespeicherten Entwurf entstehen. Nur synthetische Testfälle in dieses Repository aufnehmen. Das betrifft auch Bildschirmfotos und Ausgaben der Kommandozeile.

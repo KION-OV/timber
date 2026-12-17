@@ -301,6 +301,7 @@ impl Plan {
             teile,
         })
     }
+    #[cfg(test)]
     pub fn anzahl(&self, typ: &str) -> usize {
         self.teile.iter().filter(|v| v.art == typ).count()
     }

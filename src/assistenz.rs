@@ -31,11 +31,28 @@ fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Res
  "parameters":{"type":"object","properties":{"index":{"type":"integer"},"begruendung":{"type":"string"}},"required":["index","begruendung"]}
  }})
  });
-    let body = json!({"model":modell,"messages":[
+    let mut body = json!({"model":modell,"messages":[
  {"role":"system","content":"Du bist Astra für Holzanschlüsse. Nutze genau ein Werkzeug. Bei fehlenden Gegenbohrungen darfst du eine einzelne Position zur Prüfung vorschlagen. Keine Freigabe und keine erfundenen Maße. Antworte auf Deutsch."},
  {"role":"user","content":format!("Aufgabe: {frage}\nPrüfzeilen ab Index 0: {status:?}")}],
  "tools":werkzeuge,
  "tool_choice":"required","stream":false});
+    // Grat kann auch ohne native Funktionsaufrufe strukturierte Werkzeugwünsche liefern.
+    if modell.eq_ignore_ascii_case("grat") {
+        let o = body.as_object_mut().unwrap();
+        o.remove("tools");
+        o.remove("tool_choice");
+        o.insert("temperature".into(), json!(0));
+        o.insert("max_tokens".into(), json!(140));
+        o.insert(
+            "chat_template_kwargs".into(),
+            json!({"enable_thinking":false}),
+        );
+        o.insert("response_format".into(),json!({"type":"json_schema","json_schema":{"name":"werkzeug","strict":true,"schema":{
+          "type":"object","properties":{"name":{"type":"string","enum":["rueckfrage","bohrung_vorschlagen"]},"index":{"type":"integer","minimum":0},"begruendung":{"type":"string","maxLength":160}},
+          "required":["name","index","begruendung"],"additionalProperties":false
+        }}}));
+        body["messages"][0]["content"]=json!("Antworte nur mit einem JSON-Objekt. Felder name (rueckfrage oder bohrung_vorschlagen), index (Zeilennummer ab 0), begruendung (deutscher Satz). Bei fehlenden Bohrdaten darfst du genau eine Bohrung vorschlagen. Keine Freigabe. Keine Maße erfinden.");
+    }
     let mut c = Command::new(if cfg!(windows) {
         "C:/Windows/System32/curl.exe"
     } else {
@@ -54,7 +71,7 @@ fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Res
             "--proto",
             "=http",
             "--max-time",
-            "60",
+            "240",
             "--max-filesize",
             "1048576",
             "--fail",
@@ -78,9 +95,30 @@ fn anfrage(port: u16, modell: String, frage: String, status: Vec<String>) -> Res
         .map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err("Lokales Modell nicht erreichbar oder Werkzeugaufruf abgelehnt.".into());
+        return Err(match out.status.code() {
+            Some(28) => "Lokale KI nach vier Minuten ohne Antwort. Auslastung prüfen.",
+            Some(22) => "Das Modell hat den Werkzeugauftrag abgelehnt.",
+            _ => "Lokales Modell nicht erreichbar.",
+        }
+        .into());
     }
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    if modell.eq_ignore_ascii_case("grat") {
+        let text = v["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or("Leere Modellantwort.")?
+            .trim();
+        let text = text
+            .rsplit("</think>")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches("```json")
+            .trim_matches('`')
+            .trim();
+        return serde_json::from_str(text)
+            .map_err(|_| "Grat hat keinen gültigen Werkzeugauftrag geliefert.".into());
+    }
     let tools = v["choices"][0]["message"]["tool_calls"]
         .as_array()
         .filter(|x| x.len() == 1)
@@ -135,15 +173,20 @@ fn werkzeug(w: &Werk, p: &Plan, wert: &Value, quelle: &str) -> Result<Vorschlag,
                 .find(|s| s.id == f.stift)
                 .ok_or("Stift fehlt")?;
             let t = &g.teile[j];
-            let (lo, hi, a) = t.schnitt(&s.achse).ok_or("Kein gültiger Durchgang.")?;
-            if lo < -1e-6 || hi > s.achse.laenge + 1e-6 {
-                return Err("Stift ist zu kurz.".into());
-            }
-            v.text=format!("{grund}\n{} / {} / {} · Neue Durchgangsbohrung entlang der Stiftachse. Annahme gleicher Nenndurchmesser. Bestehende Bearbeitungen, Abstände und Tragfähigkeit separat prüfen.",f.gruppe,f.teil,f.stift);
+            let (a, sack) = t
+                .vorschlag(&s.achse)
+                .ok_or("Kein eindeutiger Bohrweg vom Rand bis zum Stiftende.")?;
+            let art = if sack {
+                "Sackbohrung"
+            } else {
+                "Durchgangsbohrung"
+            };
+            v.text=format!("{grund}\n{} / {} / {} · Neue {art} entlang der Stiftachse. Annahme gleicher Nenndurchmesser. Bestehende Bearbeitungen, Abstände und Tragfähigkeit separat prüfen.",f.gruppe,f.teil,f.stift);
             v.bohren = Some((
                 i,
                 j,
                 Bohrung {
+                    sack,
                     id: format!("B-{}", s.id),
                     quelle: quelle.into(),
                     achse: a,
@@ -262,12 +305,24 @@ impl Assistent {
             let mut ok = !v.text.trim().is_empty() && v.stand == stand(w, p);
             if let Some((i, j, b)) = &mut v.bohren {
                 crate::werk_ui::bohrung(ui, b);
+                if let Some(g) = m.gruppen.get(*i) {
+                    if *j < g.teile.len() {
+                        let mut probe = g.clone();
+                        probe.teile[*j].bohrungen.push(b.clone());
+                        for f in probe.funde().iter().filter(|x| x.teil == g.teile[*j].id) {
+                            ui.label(txt(format!(
+                                "Vorschau · {} / {} · {}",
+                                f.teil, f.stift, f.status
+                            )));
+                        }
+                    }
+                }
                 ok &= b.achse.ok()
                     && !b.id.trim().is_empty()
                     && m.gruppen
                         .get(*i)
                         .and_then(|g| g.teile.get(*j))
-                        .is_some_and(|t| !t.bohrungen.iter().any(|a| a.id == b.id));
+                        .is_some_and(|t| t.bohrbar(b) && !t.bohrungen.iter().any(|a| a.id == b.id));
             }
             if !ok {
                 ui.colored_label(WARNUNG, "Stand geändert oder Eingaben prüfen.");
@@ -303,6 +358,23 @@ impl Assistent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grat_auf_anforderung() {
+        if std::env::var("TIMBER_GRAT_PRUEFEN").as_deref() != Ok("1") {
+            return;
+        }
+        let v = anfrage(
+            18473,
+            "grat".into(),
+            "Verwende das Werkzeug rueckfrage, Index 0. Die Achse ist versetzt.".into(),
+            vec!["Versatz".into()],
+        )
+        .unwrap();
+        let p = Plan::neu();
+        let w = Werk::default();
+        let v = werkzeug(&w, &p, &v, "Grat").unwrap();
+        assert!(v.bohren.is_none());
+    }
     #[test]
     fn lokale_werkzeugantwort() {
         use std::{

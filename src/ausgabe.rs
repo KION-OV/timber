@@ -157,10 +157,35 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
                 },
                 zelle(t.plan_id.as_deref().unwrap_or("TIMBER"))
             );
+            let form = serde_json::to_string(&t.form).unwrap();
+            out += &format!(
+                "{kopf};{};{};Profil und Zuschnitt;{};1;;;;;;;;;;{};{}\r\n",
+                zelle(&t.id),
+                zelle(&t.revision),
+                zelle(&form),
+                zelle("TIMBER"),
+                zelle(&t.id)
+            );
+            for r in &t.form.abtrag {
+                let [l, b, h] = r.mass;
+                out += &format!(
+                    "{kopf};{};{};{};;1;{l};{b};{h};;{:?};;;;TIMBER;{}\r\n",
+                    zelle(&r.id),
+                    zelle(&t.revision),
+                    if r.schlitz { "Schlitz" } else { "Ausklinkung" },
+                    r.start,
+                    zelle(&t.id)
+                );
+            }
             for b in &t.bohrungen {
+                let art = if b.sack {
+                    "Sackbohrung lokal"
+                } else {
+                    "Bohrung lokal"
+                };
                 let a = &b.achse;
                 out += &format!(
-                    "{kopf};{};{};Bohrung lokal;;1;{};;;{};{:?};{:?};;;{};{}\r\n",
+                    "{kopf};{};{};{art};;1;{};;;{};{:?};{:?};;;{};{}\r\n",
                     zelle(&b.id),
                     zelle(&t.revision),
                     a.laenge,
@@ -215,6 +240,42 @@ fn schluessel(p: &Plan) -> PathBuf {
 pub fn key(p: &Plan) -> String {
     schluessel(p).display().to_string()
 }
+// Ein bereits ausgegebener Revisionsname darf lokal keine andere Geometrie erhalten.
+fn registrieren(db: &rusqlite::Connection, p: &Plan, m: &Projekt) -> Result<(), String> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS versionen (kennung TEXT PRIMARY KEY, digest TEXT NOT NULL)",
+    )
+    .map_err(|e| e.to_string())?;
+    for g in &m.gruppen {
+        let binden = |typ: &str, id: &str, rev: &str, digest: String| -> Result<(), String> {
+            let k = hash(&(&p.bezug.projekt_id, &g.id, typ, id, rev));
+            db.execute(
+                "INSERT OR IGNORE INTO versionen VALUES (?1,?2)",
+                [&k, &digest],
+            )
+            .map_err(|e| e.to_string())?;
+            let alt: String = db
+                .query_row("SELECT digest FROM versionen WHERE kennung=?1", [k], |r| {
+                    r.get(0)
+                })
+                .map_err(|e| e.to_string())?;
+            if alt != digest {
+                return Err(format!(
+                    "{typ} {id} · {rev} bereits anders ausgegeben. Neue Revision vergeben."
+                ));
+            }
+            Ok(())
+        };
+        for t in &g.teile {
+            binden("Teil", &t.id, &t.revision, hash(t))?;
+        }
+        for s in &g.stifte {
+            binden("Stift", &s.id, &s.revision, hash(s))?;
+        }
+        binden("Gruppe", &g.id, &g.revision, hash(g))?;
+    }
+    Ok(())
+}
 pub fn freigabe(w: &Werk, p: &Plan, sig: &Path, ziel: &Path) -> Result<String, String> {
     let bytes = pruefpaket(w, p)?;
     let key = schluessel(p);
@@ -225,7 +286,27 @@ pub fn freigabe(w: &Werk, p: &Plan, sig: &Path, ziel: &Path) -> Result<String, S
     if daten(sig)? != s {
         return Err("Signatur geändert.".into());
     }
+    let root = planauftrag::register()?
+        .parent()
+        .ok_or("Verzeichnis fehlt")?
+        .with_file_name("timber");
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let mut db =
+        rusqlite::Connection::open(root.join("werkstatt.sqlite")).map_err(|e| e.to_string())?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    registrieren(&tx, p, &w.projekt)?;
     let id = hash(&w.projekt);
+    let packet = json!({"status":"Werkstattfreigabe","signedUtf8":std::str::from_utf8(&bytes).unwrap(),"signatureHex":s.iter().map(|x|format!("{x:02x}")).collect::<String>(),"digest":id});
+    let packet_bytes = serde_json::to_vec_pretty(&packet).unwrap();
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pakete (id TEXT PRIMARY KEY, paket BLOB NOT NULL)",
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT OR IGNORE INTO pakete VALUES (?1,?2)",
+        rusqlite::params![hash(&packet), &packet_bytes],
+    )
+    .map_err(|e| e.to_string())?;
     if ziel
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("csv"))
@@ -235,10 +316,11 @@ pub fn freigabe(w: &Werk, p: &Plan, sig: &Path, ziel: &Path) -> Result<String, S
             .as_str()
             .ok_or("Signierte Stückliste fehlt.")?;
         schreiben(ziel, "csv", liste.as_bytes())?;
-        return Ok(id);
+    } else {
+        schreiben(ziel, "json", &packet_bytes)?;
     }
-    let packet = json!({"status":"Werkstattfreigabe","signedUtf8":String::from_utf8(bytes).unwrap(),"signatureHex":s.iter().map(|x|format!("{x:02x}")).collect::<String>(),"digest":id});
-    schreiben(ziel, "json", &serde_json::to_vec_pretty(&packet).unwrap())?;
+    tx.commit()
+        .map_err(|e| format!("Datei geschrieben, Registereintrag fehlgeschlagen. {e}"))?;
     Ok(id)
 }
 fn signatur(key: &Path, sig: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -340,6 +422,7 @@ mod tests {
             lage_bestaetigt: true,
             bohrbild_vollstaendig: true,
             bohrungen: vec![Bohrung {
+                sack: false,
                 id: "1".into(),
                 quelle: "Messung".into(),
                 achse: Achse {
@@ -360,6 +443,7 @@ mod tests {
         let (_, _, b) = l.schnitt(&a).unwrap();
         assert!(norm(sub(b.start, [10., 20., 0.])) < 1e-8);
         l.bohrungen.push(Bohrung {
+            sack: false,
             id: "G".into(),
             quelle: "Test".into(),
             achse: Achse {
@@ -383,6 +467,8 @@ mod tests {
         };
         assert!(w.projekt.sperren(&p).is_empty());
         let packet = pruefpaket(w, &p).unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        registrieren(&db, &p, &w.projekt).unwrap();
         assert!(crate::bericht::bericht(w, &p).contains("&lt;Test&gt;"));
         assert!(csv(&w.projekt, "Entwurf").contains("Bohrung lokal"));
         let path = std::env::temp_dir().join(format!("{}.json", p.bezug.projekt_id));
@@ -398,6 +484,7 @@ mod tests {
         w.projekt.gruppen[0].teile[1].bohrungen[0].achse.richtung = [1., 0., 0.];
         assert_eq!(w.projekt.funde()[1].status, "Achse falsch");
         assert!(pruefpaket(w, &p).is_err());
+        assert!(registrieren(&db, &p, &w.projekt).is_err());
         entwurf::speichern(&path, &p, &d).unwrap();
         let p2 = entwurf::eigen(&path).unwrap().unwrap();
         assert_eq!(entwurf::lesen(&path, &p2).unwrap(), d);

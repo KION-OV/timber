@@ -50,13 +50,54 @@ fn achse(ui: &mut Ui, a: &mut Achse) {
     });
 }
 pub fn bohrung(ui: &mut Ui, b: &mut Bohrung) {
+    ui.checkbox(&mut b.sack, "Sackbohrung");
     feld(ui, "Kennung", &mut b.id);
     feld(ui, "Quelle", &mut b.quelle);
     achse(ui, &mut b.achse)
 }
+fn form(ui: &mut Ui, t: &mut Teil) {
+    let alt = t.form.clone();
+    ui.collapsing("Profil, Stirnschnitte und Abträge",|ui|{
+ ui.label(txt("Profilpunkte in Umlaufrichtung · Y und Z in mm. Ohne Punktliste gilt das Rechteck."));
+ let mut del=None;
+ for(i,q)in t.form.yz.iter_mut().enumerate(){
+ ui.horizontal_wrapped(|ui|{
+ ui.label(format!("{}",i+1));zahl(ui,"Y",&mut q[0]);zahl(ui,"Z",&mut q[1]);
+ if ui.button("Entfernen").clicked(){del=Some(i)}
+ });}
+ if let Some(i)=del{t.form.yz.remove(i);}
+ ui.horizontal_wrapped(|ui|{
+ if t.form.yz.is_empty()&&ui.button("Rechteck als Ausgangsprofil").clicked(){t.form.yz=t.profil();}
+ if ui.add_enabled(t.form.yz.len()<128,Button::new("Profilpunkt ergänzen")).clicked(){t.form.yz.push([0.,0.]);}
+ });
+ ui.label(txt("Stirnseiten · Abtrag entlang X in mm = Grundmaß + Y × Steigung Y + Z × Steigung Z"));
+ for (titel,q) in [("Anfang",&mut t.form.anfang),("Ende",&mut t.form.ende)]{
+ ui.label(titel);ui.horizontal_wrapped(|ui|{
+ zahl(ui,"Grundmaß",&mut q[0]);zahl(ui,"Steigung Y",&mut q[1]);zahl(ui,"Steigung Z",&mut q[2]);});
+ }
+ del=None;
+ for(i,r)in t.form.abtrag.iter_mut().enumerate(){
+ ui.separator();feld(ui,if r.schlitz{"Schlitz"}else{"Ausklinkung"},&mut r.id);
+ vektor(ui,"Lokaler Beginn",&mut r.start);vektor(ui,"Abmessungen",&mut r.mass);
+ if ui.button("Abtrag entfernen").clicked(){del=Some(i)}
+ }
+ if let Some(i)=del{t.form.abtrag.remove(i);}
+ ui.horizontal_wrapped(|ui|{for (name,schlitz) in [("Schlitz hinzufügen",true),("Ausklinkung hinzufügen",false)]{
+ if ui.add_enabled(t.form.abtrag.len()<128,Button::new(name)).clicked(){
+ t.form.abtrag.push(crate::kontur::Abtrag{schlitz,..Default::default()});
+ }
+ }});
+ if !t.form_ok(){ui.colored_label(WARNUNG,"Profil ohne Kreuzungen und doppelte Kanten, positive Restlänge und Abtrag ab einer Außenfläche prüfen.");}
+ });
+    if t.form != alt {
+        t.bohrbild_vollstaendig = false;
+        t.lage_bestaetigt = false;
+    }
+}
 fn teil(ui: &mut Ui, t: &mut Teil) {
     let old = t.id.clone();
     let vor = t.bohrungen.clone();
+    let lage = (t.mass, t.drehung, t.ursprung);
     feld(ui, "Teil / Marke", &mut t.id);
     if let Some(id) = &t.plan_id {
         ui.label(txt(format!("PLAN · {id}")));
@@ -70,6 +111,11 @@ fn teil(ui: &mut Ui, t: &mut Teil) {
     vektor(ui, "Länge / Breite / Höhe", &mut t.mass);
     vektor(ui, "Ursprung", &mut t.ursprung);
     vektor(ui, "Drehung °", &mut t.drehung);
+    form(ui, t);
+    if lage != (t.mass, t.drehung, t.ursprung) {
+        t.lage_bestaetigt = false;
+        t.bohrbild_vollstaendig = false;
+    }
     ui.checkbox(&mut t.lage_bestaetigt, "Einbaulage bestätigt");
     ui.label(txt("Bohrungen im lokalen Teilkoordinatensystem · mm"));
     let mut del = None;
@@ -332,9 +378,9 @@ impl Editor {
  let d=f.versatz_mm.map(|v|format!(" · Δ {v:.3} mm")).unwrap_or_default();
  let label=format!("{} / {} / {}   {}{}",f.stift,f.teil,f.bohrung,f.status,d);
  if ui.selectable_label(g.stifte.get(self.kamera.stift).is_some_and(|s|s.id==f.stift),RichText::new(label).color(if f.status=="Passt"{GUT}else{RED})).clicked(){self.kamera.stift=g.stifte.iter().position(|s|s.id==f.stift).unwrap_or_default();}
- if g.stifte.get(self.kamera.stift).is_some_and(|s|s.id==f.stift){if let (Some(a),Some(b))=(f.eintritt,f.austritt){ui.label(txt(format!("Eintritt {a:.2?} → Austritt {b:.2?} mm")));}}
+ if g.stifte.get(self.kamera.stift).is_some_and(|s|s.id==f.stift){if let (Some(a),Some(b))=(f.eintritt,f.austritt){ui.label(txt(format!("Material entlang des Stifts in mm · {:.2?}",f.material_mm)));ui.label(txt(format!("Eintritt {a:.2?} → Austritt {b:.2?} mm")));}}
  }
- ui.label(txt("Prüfung der Achsen und Durchgangsbohrungen. Statik und Randabstände separat nachweisen."));
+ ui.label(txt("Prüfung der Achsen, Durchgangs- und Sackbohrungen. Statik und Randabstände separat nachweisen."));
  }
  });
                 if del {
@@ -346,6 +392,9 @@ impl Editor {
         } else if self.tab == 2 {
             if ui.button("Vergleichsstand sichern").clicked() && self.sichern(w) {
                 self.meldung = "Vergleichsstand im Entwurf. Mit Strg+S als Datei sichern.".into();
+            }
+            for id in &w.ausgaben {
+                ui.label(txt(format!("Bereits ausgegeben · {id}")));
             }
             if !w.verlauf.is_empty() && ui.button("Ältesten Vergleichsstand entfernen").clicked() {
                 w.verlauf.remove(0);
@@ -453,6 +502,67 @@ impl Editor {
             }
         }
         let path = PathBuf::from(self.pfad.trim());
+        if let Some(g) = w.projekt.gruppen.get(self.gruppe) {
+            if ui
+                .button(format!("Baugruppe {} als JSON speichern", g.id))
+                .clicked()
+            {
+                self.meldung = meldung(schreiben(
+                    &path,
+                    "json",
+                    &serde_json::to_vec_pretty(
+                        &serde_json::json!({"format":"timber.group/1","quelle":p.bezug,"gruppe":g}),
+                    )
+                    .unwrap(),
+                ));
+            }
+        }
+        if ui.button("Baugruppe ergänzen oder aktualisieren").clicked() {
+            self.import = None;
+            let result = daten(&path)
+                .and_then(|b| {
+                    serde_json::from_slice::<serde_json::Value>(&b).map_err(|e| e.to_string())
+                })
+                .and_then(|v| {
+                    if v["format"] != "timber.group/1" || v["quelle"]["beispiel"] != false {
+                        return Err("Keine reale timber.group/1-Baugruppe.".into());
+                    }
+                    let g: Gruppe =
+                        serde_json::from_value(v["gruppe"].clone()).map_err(|e| e.to_string())?;
+                    if g.id.trim().is_empty() || g.revision.trim().is_empty() {
+                        return Err("Baugruppenkennung oder Revision fehlt.".into());
+                    }
+                    if g.teile.iter().any(|t| t.plan_id.is_some())
+                        && (v["quelle"] != serde_json::json!(p.bezug)
+                            || g.teile
+                                .iter()
+                                .filter_map(|t| t.plan_id.as_ref())
+                                .any(|id| p.index(id).is_none()))
+                    {
+                        return Err("Fremde oder veraltete PLAN-Verweise.".into());
+                    }
+                    let mut a = w.projekt.clone();
+                    if let Some(alt) = a.gruppen.iter_mut().find(|x| x.id == g.id) {
+                        if alt.revision == g.revision {
+                            return Err("Für eine Korrektur neue Gruppenrevision angeben.".into());
+                        }
+                        *alt = g;
+                    } else {
+                        a.gruppen.push(g)
+                    }
+                    if !a.begrenzt() {
+                        return Err("Zu große Baugruppe.".into());
+                    }
+                    Ok(a)
+                });
+            match result {
+                Ok(a) => {
+                    self.import = Some(a);
+                    self.meldung.clear()
+                }
+                Err(e) => self.meldung = e,
+            }
+        }
         if ui.button("Projektdatei als Vorschau lesen").clicked() {
             self.import = None;
             match daten(&path).and_then(|b|serde_json::from_slice::<Projekt>(&b).map_err(|e|e.to_string())){
@@ -668,6 +778,12 @@ impl Editor {
                     t.mass,
                     t.bohrungen.len()
                 ));
+                ui.label(txt(format!(
+                    "{} Profilpunkte · {} Abträge · {} Sackbohrungen",
+                    t.profil().len(),
+                    t.form.abtrag.len(),
+                    t.bohrungen.iter().filter(|b| b.sack).count()
+                )));
             }
             for s in &g.stifte {
                 ui.label(format!(
@@ -732,7 +848,9 @@ impl Editor {
         {
             match freigabe(w, p, Path::new(&self.sig), path) {
                 Ok(id) => {
-                    w.ausgaben.push(id);
+                    if !w.ausgaben.contains(&id) {
+                        w.ausgaben.push(id);
+                    }
                     self.bestaetigt = None;
                     self.meldung =
                         "Signatur bestätigt. Ausgabe gespeichert und wieder eingelesen.".into()

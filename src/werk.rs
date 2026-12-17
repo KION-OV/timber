@@ -39,10 +39,10 @@ fn rotate(mut v: V, r: V, inv: bool) -> V {
     v
 }
 macro_rules! daten{
- ($name:ident{$($k:ident:$v:ty),*$(,)?})=>{
+ ($name:ident{$($(#[$attr:meta])* $k:ident:$v:ty),*$(,)?})=>{
  #[derive(Clone,Debug,Default,PartialEq,Serialize,Deserialize)]
  #[serde(deny_unknown_fields)]
- pub struct $name{$(pub $k:$v),*}
+ pub struct $name{$($(#[$attr])* pub $k:$v),*}
  }
 }
 daten!(Achse {
@@ -52,16 +52,18 @@ daten!(Achse {
     durchmesser: f64
 });
 daten!(Bohrung {
+    #[serde(default)]
+    sack: bool,
     id: String,
     quelle: String,
     achse: Achse
 });
-daten!(Teil{id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
+daten!(Teil{#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
 daten!(Stift{id:String,revision:String,typ:String,achse:Achse,teile:Vec<String>});
 daten!(Gruppe{id:String,revision:String,toleranz:Option<f64>,teile:Vec<Teil>,stifte:Vec<Stift>});
 daten!(Projekt{name:String,gruppen:Vec<Gruppe>,nachweis:String,pruefer:String});
 daten!(Werk{projekt:Projekt,verlauf:Vec<Projekt>,text:String,auftrag:Option<serde_json::Value>,rueckgabe:Option<serde_json::Value>,ausgaben:Vec<String>});
-daten!(Fund{gruppe:String,stift:String,teil:String,bohrung:String,status:String,versatz_mm:Option<f64>,eintritt:Option<V>,austritt:Option<V>});
+daten!(Fund{material_mm:Vec<(f64,f64)>,gruppe:String,stift:String,teil:String,bohrung:String,status:String,versatz_mm:Option<f64>,eintritt:Option<V>,austritt:Option<V>});
 fn gut(x: f64) -> bool {
     x.is_finite() && x.abs() <= 1e9
 }
@@ -93,42 +95,13 @@ impl Teil {
     }
     pub fn geometrie(&self) -> bool {
         self.lage_bestaetigt
+            && self.form_ok()
             && v_ok(self.ursprung)
             && v_ok(self.drehung)
             && self.mass.iter().all(|&n| gut(n) && n > 0.)
     }
-    // Schnitt der unendlichen Stiftachse mit dem lokalen Quader.
-    pub fn schnitt(&self, a: &Achse) -> Option<(f64, f64, Achse)> {
-        if !self.geometrie() || !a.ok() {
-            return None;
-        }
-        let p = self.lokal(a.start);
-        let d = rotate(unit(a.richtung)?, self.drehung, true);
-        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
-        for k in 0..3 {
-            if d[k].abs() < 1e-12 {
-                if p[k] <= 0. || p[k] >= self.mass[k] {
-                    return None;
-                }
-            } else {
-                let x = -p[k] / d[k];
-                let y = (self.mass[k] - p[k]) / d[k];
-                lo = lo.max(x.min(y));
-                hi = hi.min(x.max(y));
-            }
-        }
-        (hi > lo + 1e-7).then(|| {
-            (
-                lo,
-                hi,
-                Achse {
-                    start: add(p, mul(d, lo)),
-                    richtung: d,
-                    laenge: hi - lo,
-                    durchmesser: a.durchmesser,
-                },
-            )
-        })
+    pub fn lokal_richtung(&self, d: V) -> V {
+        rotate(d, self.drehung, true)
     }
     fn fund(&self, s: &Stift, tol: f64) -> Fund {
         let mut f = Fund {
@@ -138,10 +111,20 @@ impl Teil {
         };
         f.status = if !self.geometrie() || !s.achse.ok() {
             "Geometrie offen"
-        } else if let Some((lo, hi, soll)) = self.schnitt(&s.achse) {
+        } else if let Some((lo, hi, mut soll)) = self.schnitt(&s.achse) {
+            f.material_mm = self
+                .segmente(&s.achse)
+                .into_iter()
+                .map(|(x, y)| (x.max(0.), y.min(s.achse.laenge)))
+                .filter(|(x, y)| y - x > 1e-6)
+                .collect();
+            let blind = lo < -1e-6 || hi > s.achse.laenge + 1e-6;
+            soll.start = add(soll.start, mul(soll.richtung, (-lo).max(0.)));
+            soll.laenge = hi.min(s.achse.laenge) - lo.max(0.);
+
             f.eintritt = Some(self.ort(soll.start));
             f.austritt = Some(self.ort(soll.ende()));
-            if lo < -1e-6 || hi > s.achse.laenge + 1e-6 {
+            if f.material_mm.is_empty() || (blind && self.vorschlag(&s.achse).is_none()) {
                 "Stift deckt das Teil nicht ab"
             } else {
                 let mut treffer = 0;
@@ -165,6 +148,8 @@ impl Teil {
                         "Achse falsch"
                     } else if delta > tol + 1e-7 {
                         "Versatz"
+                    } else if b.sack != blind || !self.bohrbar(b) {
+                        "Bohrart oder Tiefe falsch"
                     } else if x.min(y) < -1e-6 || x.max(y) > a.laenge + 1e-6 {
                         "Tiefe oder Lage falsch"
                     } else if (a.durchmesser - soll.durchmesser).abs() > 1e-6 {
@@ -261,6 +246,12 @@ impl Gruppe {
             e.push("Kennungen fehlen oder sind doppelt".into());
         }
         for t in &self.teile {
+            if !t.form_ok() {
+                e.push(format!(
+                    "{} · Profil, Stirnschnitt oder Abtrag ungültig",
+                    t.id
+                ));
+            }
             if !t.geometrie()
                 || t.revision.trim().is_empty()
                 || t.material.trim().is_empty()
@@ -275,12 +266,9 @@ impl Gruppe {
                 e.push(format!("{} · PLAN-Bezug fehlt", t.id));
             }
             if !eindeutig(t.bohrungen.iter().map(|b| b.id.as_str()))
-                || t.bohrungen.iter().any(|b| {
-                    !b.achse.ok()
-                        || b.quelle.trim().is_empty()
-                        || t.schnitt(&b_global(t, &b.achse))
-                            .is_none_or(|(lo, hi, _)| hi <= 0. || lo >= b.achse.laenge)
-                })
+                || t.bohrungen
+                    .iter()
+                    .any(|b| !b.achse.ok() || b.quelle.trim().is_empty() || !t.bohrbar(b))
             {
                 e.push(format!(
                     "{} · Bohrung, Kennung oder Herkunft ungültig",
@@ -302,8 +290,9 @@ impl Gruppe {
             }
             for t in &self.teile {
                 if !s.teile.contains(&t.id)
-                    && t.schnitt(&s.achse)
-                        .is_some_and(|(lo, hi, _)| lo < s.achse.laenge && hi > 0.)
+                    && t.segmente(&s.achse)
+                        .into_iter()
+                        .any(|(lo, hi)| lo < s.achse.laenge && hi > 0.)
                 {
                     e.push(format!("{} durchdringt zusätzlich {}", s.id, t.id));
                 }
@@ -353,7 +342,10 @@ impl Projekt {
     pub fn begrenzt(&self) -> bool {
         self.gruppen.len() <= 256
             && self.gruppen.iter().all(|g| {
-                g.teile.len() <= 500
+                g.teile
+                    .iter()
+                    .all(|t| t.form.yz.len() <= 128 && t.form.abtrag.len() <= 128)
+                    && g.teile.len() <= 500
                     && g.stifte.len() <= 500
                     && g.stifte.iter().all(|s| s.teile.len() <= 100)
                     && g.teile.iter().map(|t| t.bohrungen.len()).sum::<usize>() <= 5000
