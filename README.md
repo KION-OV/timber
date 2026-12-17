@@ -2,7 +2,7 @@
 
 **Holzbau und Werkplanung** · Entwicklungsstand 0.1.0
 
-Den Anschluss H-08 in Einbaulage, Explosion und Schnitt prüfen, Blechrevisionen vergleichen und eine Rückfrage vorbereiten.
+Holzanschlüsse in eigenen Projekten und auf Basis von KIONOV.plan bearbeiten, Bohrungen räumlich prüfen und Teilelisten, Rückfragen und signierte Werkstattpakete ausgeben.
 
 [Arbeitsablauf](#ausprobieren) · [Produktziel](docs/Produkt.md) · [Websitetext](docs/Website.md) · [Arbeitspakete](docs/Arbeitspakete.md) · [Design](docs/Design.md) · [PLAN und Astra](docs/Anbindung.md)
 
@@ -18,9 +18,18 @@ cd timber
 cargo run --locked
 ```
 
-Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Das Programm startet direkt mit Beispieldaten. Ein weiterer Checkout, ein Server und ein API-Schlüssel sind für diesen Stand entbehrlich.
+Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Die Anwendung startet mit einem eigenen leeren Projekt. Die lokale Fachprüfung läuft ohne Server oder weiteres Repository. Die optionale KI-Anbindung und die getrennte Signaturprüfung sind in der [Anleitung zur Werkplanung](docs/Werkplanung.md) beschrieben.
 
 ## Ausprobieren
+
+1. Projekt benennen und **Neue Baugruppe** wählen. Unter **Bearbeiten** Teile, Stifte und lokale Bohrungen erfassen oder unter **Austausch** einen Fachstand importieren.
+2. Unter **Prüfen** zwischen Einbaulage, Explosion und Schnitt wechseln. Astra kann einen korrigierbaren Prüftext oder eine Bohrung vorschlagen. Unter **Revisionen** einen Vergleichsstand sichern.
+3. Über **Ausgabe** Stückliste, Druckbericht oder Prüfstand speichern. Eine Werkstattfassung erfordert die separate Signatur der berechtigten Stelle.
+4. Mit **Strg+S** als neue JSON-Datei sichern und über **Öffnen → Fachentwurf** wieder öffnen. Die [Anleitung](docs/Werkplanung.md) erklärt Eingabefelder, Import, Korrekturlauf und Ausgabe.
+
+## Getrenntes Beispiel
+
+Wähle **Öffnen → Campus Lindenhof** oder starte mit `--beispiel`.
 
 1. Öffne H-08 im Beispiel P27. Unter **Einbaulage und Herkunft** stehen Maße, lokale Achsen und der Prüfwert der Einbaulage. Wechsle zwischen Einbaulage, Explosion und Schnitt. Wähle einen Stift im Bild, per Schaltfläche oder über Strg+K und ST-04.
 2. Vier Stifte sind im Träger zugeordnet. Im Schlitzblech fehlen die Daten zu allen vier Gegenbohrungen. Lass Astra einen Prüftext vorbereiten. Unter **Rückgabe an PLAN** kannst du ihn bearbeiten, als lokalen Entwurf übernehmen, ansehen und zurücknehmen.
@@ -29,9 +38,9 @@ Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lä
 
 **Entwicklungsgrenze**
 
-Der Pilot verwendet synthetische Detailmaße. Die geometrische Prüfung umfasst die vier vorgesehenen Stifte am Träger und am Blech. Statik, Randabstände, Schlitzbearbeitung und Fertigungsdaten benötigen eigene Nachweise. [Datenvertrag und Grenzen](docs/Anbindung.md)
+Das Beispiel verwendet synthetische Detailmaße. Die geometrische Prüfung umfasst die vier vorgesehenen Stifte am Träger und am Blech. Statik, Randabstände, Schlitzbearbeitung und Fertigungsdaten benötigen eigene Nachweise. [Datenvertrag und Grenzen](docs/Anbindung.md)
 
-Astra verwendet hier lokale Regeln. Vorschläge lassen sich prüfen, übernehmen und zurücknehmen. Ein KI-Dienst ist noch nicht angebunden. Der [Produktentwurf](docs/Produkt.md) beschreibt den geplanten Ausbau.
+Das Beispiel verwendet lokale Regeln. In eigenen Projekten kann zusätzlich ein lokales Modell konfiguriert werden.
 
 ## Mit einem PLAN-Projekt arbeiten
 
@@ -42,7 +51,7 @@ Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**
 - **Strg+Z** und **Strg+Y** nehmen Änderungen zurück oder wiederholen sie. Im Textfeld gilt die lokale Textbearbeitung.
 - **F1** öffnet die Hilfe. Bei schmalem Fenster liegen Auswahl und Astra unter **Details**.
 
-Beispieldaten und reale Projekte bleiben getrennt. Der Import erschließt die gespeicherten Zeichenobjekte. Er liefert noch keine vollständige semantische Übergabe zwischen den Programmen.
+Unter **Austausch** kannst du den persönlichen Auftrag aus PLAN auswählen. Die tatsächlichen Zeichenobjekte liefern die Modellgrundlage. Ergänze fehlende Fachangaben unter **Bearbeiten**.
 
 ## Entwickeln und prüfen
 
@@ -52,6 +61,7 @@ cargo test --locked
 cargo build --locked
 cargo run --locked -- --check
 cargo run --locked -- --check "Projekt.kplan"
+cargo run --locked -- --check "Entwurf.json"
 cargo run --locked -- --capture Sichtprobe.png --size 1440x900
 cargo run --locked -- --grat
 ```

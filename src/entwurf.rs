@@ -10,11 +10,13 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-const LIMIT: u64 = 512 * 1024;
+const LIMIT: u64 = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
     pub fach: Option<Fach>,
+    #[serde(default)]
+    pub werk: crate::werk::Werk,
     pub notiz: String,
     pub markierung: Option<String>,
     pub vorschlag: Option<String>,
@@ -23,6 +25,21 @@ impl Stand {
     pub fn neu(p: &Plan) -> Self {
         Self {
             fach: p.bezug.beispiel.then(Fach::default),
+            werk: if p.bezug.beispiel {
+                Default::default()
+            } else {
+                crate::werk::Werk {
+                    projekt: crate::werk::Projekt {
+                        name: if p.eigen() {
+                            String::new()
+                        } else {
+                            p.name.clone()
+                        },
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            },
             ..Self::default()
         }
     }
@@ -36,6 +53,13 @@ struct Datei {
     entwurf: Stand,
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
+    if !s.werk.projekt.begrenzt()
+        || s.werk.verlauf.len() > 40
+        || s.werk.verlauf.iter().any(|x| !x.begrenzt())
+        || (p.bezug.beispiel && s.werk != Default::default())
+    {
+        return Err("Baugruppen oder Datenherkunft ungültig.".into());
+    }
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());
     }
@@ -49,7 +73,51 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
+pub fn eigen(path: &Path) -> Result<Option<Plan>, String> {
+    let data = datei(path)?;
+    if data.quelle.projekt_id.starts_with("timber-") && data.quelle.revision == "Lokaler Ursprung" {
+        let p = Plan::lokal(
+            data.quelle.projekt_id.clone(),
+            data.entwurf.werk.projekt.name.clone(),
+        );
+        if p.bezug != data.quelle {
+            return Err("Lokale Projektkennung ungültig.".into());
+        }
+        pruefen(&p, &data.entwurf)?;
+        return Ok(Some(p));
+    }
+    Ok(None)
+}
+pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
+    p.aktuell()?;
+    let d = datei(path)?;
+    if d.quelle.beispiel
+        || d.quelle.projekt_id != p.bezug.projekt_id
+        || p.datei.is_none()
+        || d.quelle == p.bezug
+    {
+        return Err("Andere Revision desselben PLAN-Projekts auswählen.".into());
+    }
+    let mut m = d.entwurf.werk.projekt;
+    if !m.begrenzt() {
+        return Err("Projekt zu groß.".into());
+    }
+    for t in m.gruppen.iter_mut().flat_map(|x| &mut x.teile) {
+        if let Some(id) = &t.plan_id {
+            if p.index(id).is_none() {
+                return Err(format!(
+                    "PLAN-Objekt {id} fehlt im aktuellen Stand. Manuell neu zuordnen."
+                ));
+            }
+            t.lage_bestaetigt = false;
+            t.bohrbild_vollstaendig = false;
+        }
+    }
+    m.pruefer.clear();
+    m.nachweis.clear();
+    Ok(m)
+}
+fn datei(path: &Path) -> Result<Datei, String> {
     let f = fs::File::open(path).map_err(|e| e.to_string())?;
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Bitte eine reguläre Datei wählen.".into());
@@ -59,13 +127,17 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
     if b.len() as u64 > LIMIT {
-        return Err("Der Fachentwurf ist größer als 512 KiB.".into());
+        return Err("Der Fachentwurf ist größer als 16 MiB.".into());
     }
     let data: Datei = serde_json::from_slice(&b)
         .map_err(|_| format!("Kein aktueller {}-Entwurf. Ältere Prüftabellen enthalten keine räumlichen Zuordnungen.", profil::NAME))?;
     if data.format != "kionov.fach/1" || data.modul != profil::ID {
         return Err("Der Entwurf gehört zu einer anderen Anwendung oder Formatversion.".into());
     }
+    Ok(data)
+}
+pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
+    let data = datei(path)?;
     if p.bezug != data.quelle {
         return Err(
             "Projekt oder Revision weichen ab. Öffne zuerst den zugehörigen PLAN-Stand.".into(),

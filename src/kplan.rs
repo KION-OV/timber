@@ -301,6 +301,29 @@ mod tests {
         assert_eq!(doc.bezug.revision, "D · Stand 1");
         assert!(!doc.bezug.beispiel);
         assert!(Plan::oeffnen(&file, &AtomicBool::new(true)).is_err());
+        // Ein eigener Prozess hält das Testregister getrennt vom persönlichen Register.
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "kplan::tests::auftragsregister",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("LOCALAPPDATA", &root)
+            .env("HOME", &root)
+            .env("TIMBER_TEST_PATH", &file)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(root.join(".kionov/plan/auftraege-v1.sqlite").exists());
+        fs::remove_file(root.join(".kionov/plan/auftraege-v1.sqlite")).unwrap();
+        fs::remove_dir(root.join(".kionov/plan")).unwrap();
+        fs::remove_dir(root.join(".kionov")).unwrap();
         assert_eq!(fs::read(&file).unwrap(), before);
         db.execute_batch("UPDATE revisions SET digest='fehler'")
             .unwrap();
@@ -310,5 +333,51 @@ mod tests {
         drop(db);
         fs::remove_file(&file).unwrap();
         fs::remove_dir(&root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "wird mit isoliertem Register aus echtes_format_nur_lesen ausgeführt"]
+    fn auftragsregister() {
+        let path = std::path::PathBuf::from(std::env::var_os("TIMBER_TEST_PATH").unwrap());
+        let p = Plan::oeffnen(&path, &AtomicBool::new(false)).unwrap();
+        let reg = crate::planauftrag::register().unwrap();
+        assert_eq!(
+            reg.parent().unwrap().parent().unwrap().parent(),
+            path.parent()
+        );
+        fs::create_dir_all(reg.parent().unwrap()).unwrap();
+        let db = Connection::open(reg).unwrap();
+        db.execute_batch(
+            "CREATE TABLE grants (app, project, revision, digest, state, model, op, focus)",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO grants VALUES('timber',?1,?2,?3,'active','bau','op1',?4)",
+            params![
+                p.bezug.projekt_id,
+                p.bezug.revision,
+                p.bezug.digest,
+                r#"["item/1"]"#
+            ],
+        )
+        .unwrap();
+        let mut w = crate::werk::Werk {
+            auftrag: Some(crate::ausgabe::auftrag(&p).unwrap()),
+            ..Default::default()
+        };
+        assert!(crate::ausgabe::rueckgabe(&w, &p).is_err());
+        w.projekt.gruppen.push(crate::werk::Gruppe {
+            teile: vec![crate::werk::Teil {
+                plan_id: Some("item/1".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let v = crate::ausgabe::rueckgabe(&w, &p).unwrap();
+        assert_eq!(v["result"]["type"], "timber.check");
+        assert_eq!(v["request"]["operationId"], v["result"]["undoRef"]);
+        db.execute_batch("UPDATE grants SET state='withdrawn'")
+            .unwrap();
+        assert!(crate::ausgabe::rueckgabe(&w, &p).is_err());
     }
 }

@@ -44,6 +44,7 @@ enum Datei {
 }
 #[derive(Clone)]
 enum Aktion {
+    Neu,
     Oeffnen(Datei),
     Pfad(PathBuf),
     Beispiel,
@@ -74,6 +75,7 @@ pub struct App {
     seite: Seite,
     letzte: Seite,
     plan: Plan,
+    editor: crate::werk_ui::Editor,
     detail: crate::detail::Detail,
     stand: Stand,
     gesichert: Stand,
@@ -119,12 +121,14 @@ impl App {
                 menu = serde_json::from_slice(&b).unwrap_or_default()
             }
         }
-        let seite = if p.bezug.beispiel {
+        let seite = if p.bezug.beispiel || p.eigen() {
             Seite::Arbeit
         } else {
             Seite::Modell
         };
         let wahl = startziel(&p);
+        let mut editor = crate::werk_ui::Editor::default();
+        editor.assist.startwerte();
         Self {
             ui: Workspace::new(c),
             menu,
@@ -133,6 +137,7 @@ impl App {
             letzte: seite,
             details: false,
             schmal: false,
+            editor,
             detail: Default::default(),
             stand: Stand::neu(&p),
             gesichert: Stand::neu(&p),
@@ -150,6 +155,15 @@ impl App {
             capture,
             frame: 0,
         }
+    }
+    pub fn start_entwurf(&mut self, s: Stand) {
+        self.wahl = s.markierung.clone().or_else(|| startziel(&self.plan));
+        if let Some(v) = self.auswahl() {
+            self.plan.aktiv = v.geschoss;
+        }
+        self.stand = s.clone();
+        self.gesichert = s;
+        self.weg(Seite::Arbeit);
     }
     fn offen(&self) -> bool {
         self.stand != self.gesichert
@@ -191,6 +205,9 @@ impl App {
                 if alt.kopiert.is_some() {
                     neu.kopiert.clone_from(&alt.kopiert);
                 }
+            }
+            if self.plan.eigen() {
+                self.plan.name = self.stand.werk.projekt.name.clone()
             }
             let name = s.titel;
             self.melden(
@@ -250,13 +267,14 @@ impl App {
         );
     }
     fn neuer_stand(&mut self, p: Plan) {
-        let seite = if p.bezug.beispiel {
+        let seite = if p.bezug.beispiel || p.eigen() {
             Seite::Arbeit
         } else {
             Seite::Modell
         };
         self.wahl = startziel(&p);
         self.plan = p;
+        self.editor.projektwechsel();
         self.detail = Default::default();
         self.stand = Stand::neu(&self.plan);
         self.gesichert = self.stand.clone();
@@ -280,6 +298,7 @@ impl App {
     }
     fn start(&mut self, aktion: Aktion, c: &Context) {
         match aktion {
+            Aktion::Neu => self.neuer_stand(Plan::neu()),
             Aktion::Beispiel => self.neuer_stand(Plan::beispiel()),
             Aktion::Schliessen => {
                 self.exit_ok = true;
@@ -328,26 +347,39 @@ impl App {
                 }
                 Err(e) => self.melden(e, true),
             },
-            Datei::Entwurf => match entwurf::lesen(path, &self.plan) {
-                Ok(s) => {
-                    self.detail = Default::default();
-                    self.stand = s.clone();
-                    self.gesichert = s;
-                    self.historie.clear();
-                    self.wieder.clear();
-                    self.wahl = self
-                        .stand
-                        .markierung
-                        .clone()
-                        .or_else(|| startziel(&self.plan));
-                    if let Some(v) = self.auswahl() {
-                        self.plan.aktiv = v.geschoss;
+            Datei::Entwurf => {
+                let lokal = match entwurf::eigen(path) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        self.melden(e, true);
+                        return;
                     }
-                    self.weg(Seite::Arbeit);
-                    self.melden("Entwurf zum aktuellen PLAN-Stand geöffnet.", false)
+                };
+                match entwurf::lesen(path, lokal.as_ref().unwrap_or(&self.plan)) {
+                    Ok(s) => {
+                        self.editor.projektwechsel();
+                        self.detail = Default::default();
+                        if let Some(p) = lokal {
+                            self.neuer_stand(p)
+                        }
+                        self.stand = s.clone();
+                        self.gesichert = s;
+                        self.historie.clear();
+                        self.wieder.clear();
+                        self.wahl = self
+                            .stand
+                            .markierung
+                            .clone()
+                            .or_else(|| startziel(&self.plan));
+                        if let Some(v) = self.auswahl() {
+                            self.plan.aktiv = v.geschoss;
+                        }
+                        self.weg(Seite::Arbeit);
+                        self.melden("Entwurf geöffnet und Quelle geprüft.", false)
+                    }
+                    Err(e) => self.melden(e, true),
                 }
-                Err(e) => self.melden(e, true),
-            },
+            }
             Datei::Plan => {
                 let (tx, result) = mpsc::channel();
                 let stop = Arc::new(AtomicBool::new(false));
@@ -424,6 +456,24 @@ impl App {
                 Seite::Modell,
                 Some(i),
             ));
+        }
+        if !self.plan.bezug.beispiel && !q.is_empty() {
+            for (i, g) in self.stand.werk.projekt.gruppen.iter().enumerate() {
+                if let Some(id) = std::iter::once(&g.id)
+                    .chain(g.teile.iter().map(|t| &t.id))
+                    .chain(g.stifte.iter().map(|x| &x.id))
+                    .find(|x| x.to_lowercase().contains(&q))
+                {
+                    v.push((
+                        format!("Baugruppe {} · {}", g.id, id),
+                        Seite::Arbeit,
+                        Some(i),
+                    ));
+                    if v.len() >= 8 {
+                        break;
+                    }
+                }
+            }
         }
         if self.plan.bezug.beispiel && !q.is_empty() {
             for i in 0..4 {
@@ -506,7 +556,11 @@ impl App {
                 });
             if let Some((z, index)) = action {
                 if let (Seite::Arbeit, Some(i)) = (z, index) {
-                    self.detail.waehlen(i)
+                    if self.plan.bezug.beispiel {
+                        self.detail.waehlen(i)
+                    } else {
+                        self.editor.suchen(i)
+                    }
                 } else if let Some(i) = index {
                     let e = &self.plan.teile[i];
                     self.wahl = Some(e.token.clone());
@@ -577,6 +631,7 @@ impl App {
                         }
                         ui.menu_button("Öffnen", |ui| {
                             for (s, a) in [
+                                ("Neues Projekt", Aktion::Neu),
                                 ("PLAN-Datei …", Aktion::Oeffnen(Datei::Plan)),
                                 ("Fachentwurf …", Aktion::Oeffnen(Datei::Entwurf)),
                                 ("Campus Lindenhof · Beispiel", Aktion::Beispiel),
@@ -595,7 +650,11 @@ impl App {
                             self.details = !self.details
                         }
                         if breite >= 1060. {
-                            let text = format!("KIONOV.plan  ·  {}", self.plan.bezug.revision);
+                            let text = if self.plan.eigen() {
+                                "Lokales Projekt".into()
+                            } else {
+                                format!("KIONOV.plan  ·  {}", self.plan.bezug.revision)
+                            };
                             if ui
                                 .add(
                                     Label::new(RichText::new(text).font(sem(13.)).color(TEAL))
@@ -632,6 +691,8 @@ impl App {
                     };
                     let quelle = if p.bezug.beispiel {
                         "Beispieldaten"
+                    } else if p.eigen() {
+                        "Lokales Projekt"
                     } else {
                         "KPLAN · nur lesen"
                     };
@@ -795,7 +856,11 @@ impl App {
         textzeile(
             ui,
             "Quelle",
-            &format!("PLAN · {}", self.plan.bezug.revision),
+            &if self.plan.eigen() {
+                "Lokal".into()
+            } else {
+                format!("PLAN · {}", self.plan.bezug.revision)
+            },
         );
         ui.add_space(6.);
         ui.separator();
@@ -824,63 +889,71 @@ impl App {
             ui.label(title("Astra", 19.));
             ui.label(txt("Lokale Vorschau"));
         });
-        let frage = if demo {
-            AUFTRAG
-        } else {
-            "Welche Daten aus PLAN kann ich hier verwenden?"
-        };
-        Frame::new()
-            .fill(PAPER)
-            .corner_radius(10)
-            .inner_margin(12)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(bold(frage, 13.));
-            });
-        let hint = if demo {
-            self.empfehlung()
-        } else {
-            fach::pruefe(&self.plan)
-        };
-        ui.add_space(3.);
-        ui.label(&hint);
-        if demo {
-            let f = self.stand.fach.as_ref().unwrap();
-            if !f.frage.is_empty() {
-                ui.label(txt(if f.entwurf.is_some() {
-                    "Lokaler Ergebnisentwurf liegt vor."
-                } else {
-                    "Prüftext unter Rückgabe bearbeitbar."
-                }));
+        if !self.plan.bezug.beispiel {
+            let alt = self.stand.clone();
+            self.editor.assist.ui(ui, &mut self.stand.werk, &self.plan);
+            if self.stand != alt {
+                self.merke(alt, "Astra · Vorschlag übernehmen")
             }
-        }
-        ui.add_space(4.);
-        if primary(
-            ui,
+        } else {
+            let frage = if demo {
+                AUFTRAG
+            } else {
+                "Welche Daten aus PLAN kann ich hier verwenden?"
+            };
+            Frame::new()
+                .fill(PAPER)
+                .corner_radius(10)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(bold(frage, 13.));
+                });
+            let hint = if demo {
+                self.empfehlung()
+            } else {
+                fach::pruefe(&self.plan)
+            };
+            ui.add_space(3.);
+            ui.label(&hint);
             if demo {
-                if self
-                    .stand
-                    .fach
-                    .as_ref()
-                    .is_some_and(|f| !f.frage.is_empty())
-                {
-                    "Prüftext neu erstellen"
-                } else {
-                    AKTION
+                let f = self.stand.fach.as_ref().unwrap();
+                if !f.frage.is_empty() {
+                    ui.label(txt(if f.entwurf.is_some() {
+                        "Lokaler Ergebnisentwurf liegt vor."
+                    } else {
+                        "Prüftext unter Rückgabe bearbeitbar."
+                    }));
                 }
-            } else {
-                "Prüfhinweis vormerken"
-            },
-        )
-        .clicked()
-        {
-            if demo || !self.plan.bezug.beispiel {
-                self.astra()
-            } else {
-                let alt = self.stand.clone();
-                self.stand.vorschlag = Some(hint);
-                self.stand.markierung = self.wahl.clone();
-                self.merke(alt, "Astra · Modellhinweis");
+            }
+            ui.add_space(4.);
+            if primary(
+                ui,
+                if demo {
+                    if self
+                        .stand
+                        .fach
+                        .as_ref()
+                        .is_some_and(|f| !f.frage.is_empty())
+                    {
+                        "Prüftext neu erstellen"
+                    } else {
+                        AKTION
+                    }
+                } else {
+                    "Prüfhinweis vormerken"
+                },
+            )
+            .clicked()
+            {
+                if demo || !self.plan.bezug.beispiel {
+                    self.astra()
+                } else {
+                    let alt = self.stand.clone();
+                    self.stand.vorschlag = Some(hint);
+                    self.stand.markierung = self.wahl.clone();
+                    self.merke(alt, "Astra · Modellhinweis");
+                }
             }
         }
         ui.horizontal_wrapped(|ui| {
@@ -902,9 +975,9 @@ impl App {
             ui.label(RichText::new("Im Entwurf").font(sem(13.)).color(GUT));
             ui.label(txt(t));
         }
-        ui.label(txt(
-            "Vorschläge folgen lokalen Regeln. Kein KI-Dienst verbunden.",
-        ));
+        if self.plan.bezug.beispiel {
+            ui.label(txt("Beispiel · lokale Regeln"));
+        }
         ui.separator();
         ui.add_space(3.);
         ui.label(bold("Eigene Notiz", 14.));
@@ -949,7 +1022,9 @@ impl App {
         ui.label(txt(format!(
             "{}    /    {}",
             self.plan.name,
-            if self.plan.bezug.beispiel {
+            if self.plan.eigen() {
+                "Lokales Projekt"
+            } else if self.plan.bezug.beispiel {
                 "Beispielprojekt"
             } else {
                 "KIONOV.plan"
@@ -977,20 +1052,19 @@ impl App {
                     ui.add_space(6.);ui.label(txt(GRENZE));
                 }
                 Seite::Arbeit=>{
-                    band(ui,"Daten aus dem geöffneten PLAN-Modell");
-                    werte(ui,&[("Geschosse",self.plan.ebenen.len().to_string()),("Zeichenobjekte",self.plan.teile.len().to_string()),("Wände",self.plan.anzahl("Wand").to_string()),("Fenster",self.plan.anzahl("Fenster").to_string())]);
-                    self.auswertung(ui);
-                    ui.label(fach::pruefe(&self.plan));ui.label(txt(GRENZE));ui.add_space(8.);
-                    ui.label(txt("Die Beispielrechnung bleibt getrennt. Die Planansicht zeigt die tatsächlich gelesenen Zeichenobjekte."));
-                    if ui.button("Im Modell nachsehen").clicked(){self.weg(Seite::Modell)}
-                    if let Some(s)=&self.stand.vorschlag{band(ui,"Arbeitsauftrag");ui.label(s);}
-                    if !self.stand.notiz.is_empty(){band(ui,"Eigene Notiz");ui.label(&self.stand.notiz);}
-                }
-                Seite::Modell=>self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl),
+ let alt=self.stand.clone();
+ self.editor.ui(ui,&mut self.stand.werk,&self.plan,self.wahl.as_deref());
+ if alt!=self.stand{
+ if self.plan.eigen(){self.plan.name=self.stand.werk.projekt.name.clone();}
+ self.merke(alt,"Werkplanung")
+ }
+ },
+ Seite::Modell if self.plan.eigen()=>{ui.label("Die räumlichen Baugruppen findest du in der Anschlussprüfung.");if ui.button("Baugruppen anzeigen").clicked(){self.weg(Seite::Arbeit)}},
+ Seite::Modell=>{self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl);if self.wahl.is_some()&&!self.plan.bezug.beispiel&&ui.button("Auswahl für Anschluss bearbeiten").clicked(){self.editor.bearbeiten();self.weg(Seite::Arbeit)}},
                 Seite::Projekt=>{
                     ui.label(title(&self.plan.name,21.));
                     let p=&self.plan;
-                    for (n,v) in [("Quelle",if p.bezug.beispiel{"Katalogbeispiel"}else{"KIONOV.plan · Format 2"}),("Projektkennung",p.bezug.projekt_id.as_str()),("Revision",p.bezug.revision.as_str())]{textzeile(ui,n,v);}
+                    for (n,v) in [("Quelle",if p.eigen(){"Lokales Projekt"}else if p.bezug.beispiel{"Katalogbeispiel"}else{"KIONOV.plan · Format 2"}),("Projektkennung",p.bezug.projekt_id.as_str()),("Revision",p.bezug.revision.as_str())]{textzeile(ui,n,v);}
                     ui.label(txt("Prüfwert des Stands"));ui.add(Label::new(RichText::new(&p.bezug.digest).monospace().size(12.)).wrap());
                     ui.add_space(8.);
                     ui.horizontal_wrapped(|ui|{
@@ -998,7 +1072,11 @@ impl App {
                        if ui.button("Entwurf laden").clicked(){self.anfordern(Aktion::Oeffnen(Datei::Entwurf),c)}
                        if ui.button("Beispiel öffnen").clicked(){self.anfordern(Aktion::Beispiel,c)}
                     });
-                    if !self.plan.bezug.beispiel{self.auswertung(ui);}
+                    if !self.plan.bezug.beispiel{
+ let m=&self.stand.werk.projekt;
+ werte(ui,&[("Gruppen",m.gruppen.len().to_string()),("Teile",m.gruppen.iter().map(|g|g.teile.len()).sum::<usize>().to_string()),("Offen",m.fehler(&self.plan).len().to_string())]);
+ }
+ if self.plan.datei.is_some(){self.auswertung(ui);}
                     band(ui,"Übernahme und Rückgabe");ui.label(DATEN);
                     ui.label(RUECKGABE);
                     ui.label(txt("Die erste Version liest die Zeichenobjekte der Geschosse. Sie ändert keine PLAN-Datei. Übergaben an andere Systeme bleiben Entwürfe."));
@@ -1012,7 +1090,7 @@ impl App {
                 Seite::Hilfe=>{
                     ui.label(title(NAME,20.));ui.label(KURZ);band(ui,"Bedienung");
                     for a in ["Strg+K öffnet die Suche. Wähle mit den Pfeiltasten und bestätige mit Eingabe. Esc führt zurück.","Strg+O öffnet eine .kplan-Datei. Du kannst sie auch auf das Fenster ziehen. Zum Laden eines Fachentwurfs zuerst denselben PLAN-Stand öffnen.","Strg+S sichert eine neue .json-Datei. Vorhandene Dateien bleiben unverändert. Strg+Z nimmt einen Arbeitsschritt zurück, Strg+Y wiederholt ihn.","Die Lupe und das Menü sind auch bei schmalen Fenstern erreichbar. Details zeigt Auswahl und Astra. F1 öffnet die Hilfe."]{ui.label(a);}
-                    band(ui,"Entwicklungsstand");ui.label(GRENZE);ui.label("Der lokale Vorschlag dient dem Test der Bedienung. Es gibt keinen externen KI-Aufruf, keine automatische Freigabe und keinen Versand.");
+                    band(ui,"Werkplanung");ui.label("Unter Bearbeiten Teile und Stifte anlegen. Unter Austausch Fachdaten oder einen PLAN-Auftrag laden. Astra arbeitet mit lokalen Regeln oder einem konfigurierten lokalen Modell. Die Ausgabe erfordert Fachnachweise und eine gesonderte Signatur.");
                     if ui.button("Zurück").clicked(){self.weg(self.letzte)}
                 }
             }

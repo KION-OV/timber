@@ -38,6 +38,7 @@ impl Bauteil {
     }
 }
 pub struct Plan {
+    pub datei: Option<std::path::PathBuf>,
     pub name: String,
     pub bezug: Bezug,
     pub teile: Vec<Bauteil>,
@@ -103,6 +104,48 @@ fn art(klasse: &str) -> (&str, &str) {
 }
 pub const BEISPIEL: &str = include_str!("../beispiele/PLAN-P27.json");
 impl Plan {
+    pub fn lokal(id: String, name: String) -> Self {
+        Self {
+            datei: None,
+            name,
+            bezug: Bezug {
+                digest: crate::anschluss::hash(&id),
+                projekt_id: id,
+                revision: "Lokaler Ursprung".into(),
+                beispiel: false,
+            },
+            teile: vec![],
+            ebenen: vec!["Projekt".into()],
+            aktiv: 0,
+        }
+    }
+    pub fn neu() -> Self {
+        Self::lokal(
+            format!(
+                "timber-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            ),
+            "Neues Projekt".into(),
+        )
+    }
+    pub fn eigen(&self) -> bool {
+        !self.bezug.beispiel && self.datei.is_none() && self.bezug.projekt_id.starts_with("timber-")
+    }
+    pub fn aktuell(&self) -> Result<(), String> {
+        if self.eigen() {
+            return Ok(());
+        }
+        let path = self.datei.as_ref().ok_or("Keine bestätigte Quelle.")?;
+        if Self::oeffnen(path, &AtomicBool::new(false))?.bezug != self.bezug {
+            return Err("PLAN-Stand geändert. Quelle neu laden und Zuordnungen prüfen.".into());
+        }
+        Ok(())
+    }
+
     pub fn beispiel() -> Self {
         let d: serde_json::Value = serde_json::from_str(BEISPIEL).expect("PLAN-Beispiel");
         let s = &d["base"]["structure"];
@@ -148,6 +191,7 @@ impl Plan {
             }
         }
         Self {
+            datei: None,
             name: "Campus Lindenhof".into(),
             bezug: Bezug {
                 projekt_id: d["base"]["projectId"].as_str().unwrap().into(),
@@ -244,6 +288,7 @@ impl Plan {
         }
         let meta = h.book.meta;
         Ok(Self {
+            datei: Some(path.to_owned()),
             name: meta.project,
             bezug: Bezug {
                 projekt_id: meta.uid,
