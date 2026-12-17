@@ -9,7 +9,7 @@ pub struct Kamera {
     pub stift: usize,
 }
 impl Kamera {
-    pub fn bild(&mut self, ui: &mut Ui, g: &Gruppe) {
+    pub fn bild(&mut self, ui: &mut Ui, g: &Gruppe, befunde: &[crate::werkzeug::Befund]) {
         if self.zoom == 0. {
             self.zoom = 1.;
             self.winkel = 28.;
@@ -88,6 +88,19 @@ impl Kamera {
                 [0.; 3]
             };
             let ort = |p| add(t.ort(p), off);
+            for f in befunde
+                .iter()
+                .filter(|f| f.gruppe == g.id && f.teil == t.id)
+            {
+                let farbe = if f.offen.is_empty() { GUT } else { RED };
+                if let Some((a, b)) = f.weg {
+                    linien.push((add(a, off), add(b, off), farbe, 2.5));
+                    namen.push((add(a, off), f.vorgang.clone()));
+                }
+                if !f.offen.is_empty() {
+                    kreise.push((add(f.ort, off), 4., RED));
+                }
+            }
             let col = if t.holz {
                 Color32::from_rgb(161, 110, 57)
             } else {

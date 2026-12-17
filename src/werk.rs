@@ -52,6 +52,8 @@ daten!(Achse {
     durchmesser: f64
 });
 daten!(Bohrung {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    werkzeug:Option<crate::werkzeug::Werkzeug>,
     #[serde(default)]
     sack: bool,
     id: String,
@@ -348,6 +350,12 @@ impl Projekt {
         {
             e.push("Projektname oder eindeutige Baugruppe fehlt".into())
         }
+        e.extend(
+            self.werkzeugpruefung()
+                .iter()
+                .filter(|x| !x.offen.is_empty())
+                .map(|x| x.text()),
+        );
         let mut referenzen = BTreeSet::new();
         for g in &self.gruppen {
             for t in &g.teile {

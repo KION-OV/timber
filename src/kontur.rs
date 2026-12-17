@@ -7,6 +7,8 @@ const EPS: f64 = 1e-6;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Abtrag {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub werkzeug: Option<crate::werkzeug::Werkzeug>,
     pub id: String,
     pub schlitz: bool,
     pub start: V,
@@ -241,12 +243,14 @@ mod tests {
         t.form.yz = vec![[0., 0.], [50., 0.], [50., 30.], [30., 50.], [0., 50.]];
         t.form.anfang = [0., 0.5, 0.];
         t.form.abtrag.push(Abtrag {
+            werkzeug: None,
             id: "S".into(),
             schlitz: true,
             start: [0., 20., 0.],
             mass: [70., 10., 50.],
         });
         t.form.abtrag.push(Abtrag {
+            werkzeug: None,
             id: "A".into(),
             schlitz: false,
             start: [90., 0., 0.],

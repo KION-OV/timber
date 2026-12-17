@@ -68,6 +68,22 @@ Astra kann Befunde prüfen, Rückfragen formulieren, Bohrungen vorschlagen oder 
 
 Unter **Lokales Modell** sind Port und Modellname editierbar. Der Start übernimmt `KIONOV_ASTRA_PORT` und `KIONOV_ASTRA_MODEL` oder verwendet 18473 und grat. Der Alias grat nutzt JSON-Schema, andere Modelle benötigen OpenAI-kompatible Werkzeugaufrufe. Die Anwendung ruft per curl nur 127.0.0.1 auf, ohne Proxy oder Weiterleitung. Verwende ausschließlich einen lokalen Server ohne externe Weiterleitung. Ein verworfener Aufruf kann bis zum Zeitlimit weiterlaufen. Ohne Dienst bleiben Fachwerte und lokale Regeln bedienbar.
 
+## Werkzeugzugang prüfen
+
+Öffne unter **Bearbeiten** eine Bohrung oder unter **Profil, Stirnschnitte und Abträge** einen Schlitz oder eine Ausklinkung. Aktiviere **Werkzeug und Zugang erfassen**. Trage die Werkzeugkennung, Schneidendurchmesser, Ausladung bis zum Halter, Halterdurchmesser und -länge, Anfahrweg und Mindestabstand in mm ein. Alle Maße müssen positiv sein. Fehlende Angaben sperren das Werkstattpaket. Sie lassen sich auch nach dem Wiederöffnen ergänzen.
+
+Wähle die tatsächliche Arbeitsphase. **Einzelteil vor Montage** prüft die Bearbeitungen des Werkstücks und den Halter am Werkstück. **In Einbaulage** berücksichtigt zusätzlich alle anderen erfassten Teile im Projekt, auch aus anderen Gruppen. Durchgangsbohrungen können von beiden Enden angefahren werden, Sacklöcher nur vom Start. Beim Abtrag bezeichnet −X die Fläche bei X = 0, +X die gegenüberliegende Fläche. Dasselbe gilt für Y und Z. Die gewählte Fläche muss offen und der Fräser schmal genug sein.
+
+Die Ansicht zeigt die Anfahrt bis zum Ziel und markiert offene Stellen rot. Im Befund stehen Projektkoordinaten, betroffene Positionen und der geforderte Abstand. Bei zwei Bearbeitungen gilt für den Materialsteg der größere Mindestabstand. Die Prüfung umfasst alle erfassten Bearbeitungen unabhängig von der Reihenfolge. Ändere Werkzeug, Lage oder Zugang und kontrolliere das aktualisierte Ergebnis. Stückliste und Bericht enthalten die Werkzeugprüfung. Prüfzeilen zählen keine zusätzlichen Teile.
+
+Die Hüllprüfung modelliert gerade zylindrische Bohrer mit ebenen Enden, den Halter als Zylinder und Fräswege als umschließende Quader. Für Nachbarteile gilt die konvexe Außenhülle des Profils einschließlich Stirnschnitten. Aussparungen, konkave Bereiche und freie Bohrwege im Nachbarteil zählen vorsorglich als belegt. Bei nicht nachgewiesener Trennung bleibt die Stelle offen. Diese Prüfung bewertet weder Spannmittel, Maschinenkinematik, Werkzeugspitzen, Schneidenlängen und Innenradien noch statische Randabstände. Sie erteilt keine Maschinenfreigabe.
+
+Beim JSON-Import kann jede Bohrung und jeder Abtrag ein Objekt `werkzeug` enthalten. Für `zugang` sind `Start` und `Ende` oder bei Abträgen `-X`, `+X`, `-Y`, `+Y`, `-Z`, `+Z` vorgesehen. Ein synthetisches Eingabebeispiel für einen Bohrer folgt.
+
+```json
+{"kennung":"D8","durchmesser":8,"ausladung":28,"halter_d":16,"halter_l":30,"anfahrt":10,"abstand":1,"zugang":"Start","vor_montage":true}
+```
+
 ## Ausgaben und Berechtigung
 
 Die Prüfliste als CSV enthält Einzelpositionen, Werkstoffe, Teilrevisionen, Koordinaten und Bearbeitungen. HTML erzeugt einen lokal druckbaren Bericht mit Bohrbild und Rückfrage. Beide Ausgaben sind Entwürfe. Der JSON-Prüfbericht enthält zusätzlich die strukturierten Befunde.

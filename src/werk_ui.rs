@@ -49,11 +49,61 @@ fn achse(ui: &mut Ui, a: &mut Achse) {
         zahl(ui, "Ø", &mut a.durchmesser);
     });
 }
+fn werkzeug(ui: &mut Ui, w: &mut Option<crate::werkzeug::Werkzeug>, seiten: &[&str]) {
+    let mut aktiv = w.is_some();
+    if ui
+        .checkbox(&mut aktiv, "Werkzeug und Zugang erfassen")
+        .changed()
+    {
+        *w = aktiv.then(Default::default);
+    }
+    let Some(w) = w else {
+        ui.colored_label(WARNUNG, "Werkzeug offen · Werkstatt gesperrt");
+        return;
+    };
+    feld(ui, "Werkzeugkennung", &mut w.kennung);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Fertigung");
+        ui.selectable_value(&mut w.vor_montage, Some(true), "Einzelteil vor Montage");
+        ui.selectable_value(&mut w.vor_montage, Some(false), "In Einbaulage");
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Zugang lokal");
+        for s in seiten {
+            ui.selectable_value(&mut w.zugang, s.to_string(), *s);
+        }
+    });
+    for (name, x) in [
+        ("Schneiden-Ø", &mut w.durchmesser),
+        ("Ausladung bis Halter", &mut w.ausladung),
+        ("Halter-Ø", &mut w.halter_d),
+        ("Halterlänge", &mut w.halter_l),
+        ("Anfahrweg", &mut w.anfahrt),
+        ("Mindestabstand", &mut w.abstand),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            zahl(ui, name, x);
+            ui.label("mm");
+            if *x <= 0. || *x > 1e6 {
+                ui.colored_label(WARNUNG, "Maß prüfen");
+            }
+        });
+    }
+}
 pub fn bohrung(ui: &mut Ui, b: &mut Bohrung) {
     ui.checkbox(&mut b.sack, "Sackbohrung");
     feld(ui, "Kennung", &mut b.id);
     feld(ui, "Quelle", &mut b.quelle);
-    achse(ui, &mut b.achse)
+    achse(ui, &mut b.achse);
+    werkzeug(
+        ui,
+        &mut b.werkzeug,
+        if b.sack {
+            &["Start"]
+        } else {
+            &["Start", "Ende"]
+        },
+    );
 }
 fn form(ui: &mut Ui, t: &mut Teil) {
     let alt = t.form.clone();
@@ -79,6 +129,7 @@ fn form(ui: &mut Ui, t: &mut Teil) {
  for(i,r)in t.form.abtrag.iter_mut().enumerate(){
  ui.separator();feld(ui,if r.schlitz{"Schlitz"}else{"Ausklinkung"},&mut r.id);
  vektor(ui,"Lokaler Beginn",&mut r.start);vektor(ui,"Abmessungen",&mut r.mass);
+ ui.push_id(("werkzeug",i),|ui|werkzeug(ui,&mut r.werkzeug,&["-X","+X","-Y","+Y","-Z","+Z"]));
  if ui.button("Abtrag entfernen").clicked(){del=Some(i)}
  }
  if let Some(i)=del{t.form.abtrag.remove(i);}
@@ -224,6 +275,7 @@ pub(crate) fn aus_plan(p: &Plan, id: &str) -> Result<Teil, String> {
             .collect();
         for (token, a, b) in &t.raum.loecher {
             teil.form.abtrag.push(crate::kontur::Abtrag {
+                werkzeug: None,
                 id: token.clone().unwrap_or_default(),
                 schlitz: false,
                 start: [0., (a.x - t.a.x) * 1000., (a.y - t.a.y) * 1000.],
@@ -421,6 +473,7 @@ impl Editor {
                     self.tab = 1;
                 }
             });
+            let befunde = w.projekt.werkzeugpruefung();
             if let Some(g) = w.projekt.gruppen.get_mut(self.gruppe) {
                 let mut del = false;
                 ui.push_id(self.gruppe,|ui|{
@@ -432,7 +485,7 @@ impl Editor {
  teile(ui,g,p,wahl);
  ui.separator();del=ui.button("Baugruppe entfernen").clicked();
  }else{
- self.kamera.bild(ui,g);
+ self.kamera.bild(ui,g,&befunde);
  for e in g.fehler(p){ui.colored_label(WARNUNG,e);}
  let funde=g.funde();
  for f in &funde{
@@ -442,6 +495,13 @@ impl Editor {
  if g.stifte.get(self.kamera.stift).is_some_and(|s|s.id==f.stift){if let (Some(a),Some(b))=(f.eintritt,f.austritt){ui.label(txt(format!("Material entlang des Stifts in mm · {:.2?}",f.material_mm)));ui.label(txt(format!("Eintritt {a:.2?} → Austritt {b:.2?} mm")));}}
  }
  ui.label(txt("Prüfung der Achsen, Durchgangs- und Sackbohrungen. Statik und Randabstände separat nachweisen."));
+ }
+ ui.separator();
+ ui.label(bold("Werkzeugzugang und Abstände",14.));
+ ui.label(txt("Projektkoordinaten in mm · Rot markiert offene Bearbeitungen. Hüllen berücksichtigen keine freien Bereiche in Nachbarteilen."));
+ for f in befunde.iter().filter(|f| f.gruppe==g.id){
+ ui.colored_label(if f.offen.is_empty(){GUT}else{RED},f.text());
+ if let Some((a,b))=f.weg{ui.label(txt(format!("Anfahrt {a:.2?} → Ziel {b:.2?} mm")));}
  }
  });
                 if del {
@@ -887,7 +947,7 @@ impl Editor {
             ));
         }
         if ui.button("Prüfbericht mit Rückfrage speichern").clicked() {
-            self.meldung=meldung(schreiben(path,"json",&serde_json::to_vec_pretty(&serde_json::json!({"status":"Entwurf","quelle":p.bezug,"projekt":m,"befunde":m.funde(),"offen":e,"rueckfrage":w.text,"einheit":"mm"})).unwrap()))
+            self.meldung=meldung(schreiben(path,"json",&serde_json::to_vec_pretty(&serde_json::json!({"status":"Entwurf","quelle":p.bezug,"projekt":m,"werkzeugpruefung":m.werkzeugpruefung(),"befunde":m.funde(),"offen":e,"rueckfrage":w.text,"einheit":"mm"})).unwrap()))
         }
         band(ui, "Werkstattfreigabe");
         if !e.is_empty() {

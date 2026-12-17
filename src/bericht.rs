@@ -70,6 +70,15 @@ pub fn bericht(w: &Werk, p: &Plan) -> String {
     let m = &w.projekt;
     let mut out=String::from("<!doctype html><html lang='de'><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Prüfbericht Holzbau</title><style>body{font:14px system-ui;color:#172a43;max-width:960px;margin:3em auto;overflow-wrap:anywhere}h2{border-top:2px solid #00788c;padding-top:1em}table{border-collapse:collapse;width:100%}td,th{padding:.5em;border-bottom:1px solid #cedae6;text-align:left}section,tr{break-inside:avoid}svg{background:#f4f8fa;width:100%;max-height:230px}.note{white-space:pre-wrap}small{color:#486078}@page{margin:18mm}</style><body><strong>KIONOV.timber · Prüfentwurf · Werkstatt gesperrt</strong>");
     let _=write!(out,"<h1>{}</h1><p>{} · {}<br><small>{}</small></p><p class='note'>{}</p><p>Maße in mm · Projektkoordinaten XYZ · Z nach oben</p>",html(&m.name),html(&p.bezug.projekt_id),html(&p.bezug.revision),html(&p.bezug.digest),html(&w.text));
+    out.push_str("<h2>Werkzeugprüfung</h2>");
+    for f in m.werkzeugpruefung() {
+        let _ = write!(
+            out,
+            "<p>{}<br><small>{}</small></p>",
+            html(&f.text()),
+            html(&serde_json::to_string(&f).unwrap())
+        );
+    }
     for e in m.sperren(p) {
         let _ = write!(out, "<p>{}</p>", html(&e));
     }

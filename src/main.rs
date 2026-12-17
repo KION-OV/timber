@@ -18,6 +18,7 @@ mod plan;
 mod profil;
 mod werk;
 mod werk_ui;
+mod werkzeug;
 mod zeichnung;
 
 use eframe::egui;

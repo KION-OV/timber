@@ -90,7 +90,7 @@ pub fn rueckgabe(w: &Werk, p: &Plan) -> Result<Value, String> {
     planauftrag::rueckgabe(
         r,
         &p.bezug.digest,
-        json!({"unit":"mm","frame":"local-XYZ-Zup","assemblies":m.gruppen,"findingsByConnector":m.funde(),"unchecked":m.fehler(p),"review":w.text,"workshopBlocked":true,"transformHash":hash(&m.gruppen)}),
+        json!({"unit":"mm","frame":"local-XYZ-Zup","assemblies":m.gruppen,"toolChecks":m.werkzeugpruefung(),"findingsByConnector":m.funde(),"unchecked":m.fehler(p),"review":w.text,"workshopBlocked":true,"transformHash":hash(&m.gruppen)}),
     )
 }
 pub fn export(w: &Werk, p: &Plan, path: &Path) -> Result<(), String> {
@@ -141,6 +141,7 @@ fn zelle(s: &str) -> String {
 }
 pub fn csv(m: &Projekt, stand: &str) -> String {
     let mut out=String::from("\u{feff}Stand;Projekt;Gruppe;Revision Gruppe;Position;Revision Teil;Art;Material oder Typ;Anzahl;L mm;B mm;H mm;D mm;Start XYZ mm;Richtung XYZ;Rotation XYZ Grad;Faser lokal;PLAN oder Quelle;Teile\r\n");
+    let befunde = m.werkzeugpruefung();
     for g in &m.gruppen {
         let kopf = format!(
             "{};{};{};{}",
@@ -150,6 +151,19 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
             zelle(&g.revision)
         );
         for t in &g.teile {
+            for f in befunde
+                .iter()
+                .filter(|f| f.gruppe == g.id && f.teil == t.id)
+            {
+                out += &format!(
+                    "{kopf};{};{};Werkzeugprüfung;{};0;;;;;;;;;{};{}\r\n",
+                    zelle(&f.vorgang),
+                    zelle(&t.revision),
+                    zelle(&f.text()),
+                    zelle(&serde_json::to_string(&f).unwrap()),
+                    zelle(&t.id)
+                );
+            }
             let [l, b, h] = t.mass;
             out += &format!(
                 "{kopf};{};{};Teil;{};1;{l};{b};{h};;{:?};;{:?};{};{};\r\n",
@@ -234,7 +248,7 @@ pub fn pruefpaket(w: &Werk, p: &Plan) -> Result<Vec<u8>, String> {
     }
 
     let status = format!("Werkstatt · nur mit gültiger Signatur · {}", hash(m));
-    let v = json!({"purpose":"KIONOV.timber/workshop/1","source":p.bezug,"unit":"mm","project":m,"findings":m.funde(),"partsCsv":csv(m,&status),"digest":hash(m)});
+    let v = json!({"purpose":"KIONOV.timber/workshop/1","source":p.bezug,"unit":"mm","project":m,"toolChecks":m.werkzeugpruefung(),"findings":m.funde(),"partsCsv":csv(m,&status),"digest":hash(m)});
     serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())
 }
 fn schluessel(p: &Plan) -> PathBuf {
@@ -420,6 +434,17 @@ mod tests {
             achse: a.clone(),
             teile: vec!["R".into(), "L".into()],
         };
+        let werkzeug = crate::werkzeug::Werkzeug {
+            kennung: "D8".into(),
+            durchmesser: 8.,
+            ausladung: 28.,
+            halter_d: 16.,
+            halter_l: 30.,
+            anfahrt: 10.,
+            abstand: 1.,
+            zugang: "Start".into(),
+            vor_montage: Some(true),
+        };
         let teil = Teil {
             id: "R".into(),
             revision: "2".into(),
@@ -430,6 +455,7 @@ mod tests {
             lage_bestaetigt: true,
             bohrbild_vollstaendig: true,
             bohrungen: vec![Bohrung {
+                werkzeug: Some(werkzeug.clone()),
                 sack: false,
                 id: "1".into(),
                 quelle: "Messung".into(),
@@ -451,6 +477,7 @@ mod tests {
         let (_, _, b) = l.schnitt(&a).unwrap();
         assert!(norm(sub(b.start, [10., 20., 0.])) < 1e-8);
         l.bohrungen.push(Bohrung {
+            werkzeug: Some(werkzeug),
             sack: false,
             id: "G".into(),
             quelle: "Test".into(),
@@ -475,6 +502,10 @@ mod tests {
         };
         assert!(w.projekt.sperren(&p).is_empty());
         let packet = pruefpaket(w, &p).unwrap();
+        let mut probe = w.clone();
+        probe.projekt.gruppen[0].teile[0].bohrungen[0].werkzeug = None;
+        assert!(pruefpaket(&probe, &p).is_err());
+        assert!(csv(&probe.projekt, "Entwurf").contains("Werkzeugdaten fehlen"));
         let db = rusqlite::Connection::open_in_memory().unwrap();
         registrieren(&db, &p, &w.projekt).unwrap();
         assert!(crate::bericht::bericht(w, &p).contains("&lt;Test&gt;"));

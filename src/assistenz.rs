@@ -206,6 +206,7 @@ fn werkzeug(w: &Werk, p: &Plan, wert: &Value, quelle: &str) -> Result<Vorschlag,
                 i,
                 j,
                 Bohrung {
+                    werkzeug: None,
                     sack,
                     id: format!("B-{}", s.id),
                     quelle: quelle.into(),
