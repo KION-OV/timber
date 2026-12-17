@@ -14,10 +14,18 @@ const LIMIT: u64 = 512 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
-    pub fach: Fach,
+    pub fach: Option<Fach>,
     pub notiz: String,
     pub markierung: Option<String>,
     pub vorschlag: Option<String>,
+}
+impl Stand {
+    pub fn neu(p: &Plan) -> Self {
+        Self {
+            fach: p.bezug.beispiel.then(Fach::default),
+            ..Self::default()
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,8 +42,10 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     if s.markierung.as_ref().is_some_and(|k| p.index(k).is_none()) {
         return Err("Die Objektkennung fehlt im geladenen Modell.".into());
     }
-    if !s.fach.gueltig() {
-        return Err("Fachwerte liegen außerhalb des unterstützten Bereichs.".into());
+    if s.fach.is_some() != p.bezug.beispiel || s.fach.as_ref().is_some_and(|f| !f.pruefe_stand(p)) {
+        return Err(
+            "Fachstand, Herkunft oder Ergebnis passen nicht zur geladenen Revision.".into(),
+        );
     }
     Ok(())
 }
@@ -52,7 +62,7 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
         return Err("Der Fachentwurf ist größer als 512 KiB.".into());
     }
     let data: Datei = serde_json::from_slice(&b)
-        .map_err(|_| format!("Kein gültiger {}-Entwurf.", profil::NAME))?;
+        .map_err(|_| format!("Kein aktueller {}-Entwurf. Ältere Prüftabellen enthalten keine räumlichen Zuordnungen.", profil::NAME))?;
     if data.format != "kionov.fach/1" || data.modul != profil::ID {
         return Err("Der Entwurf gehört zu einer anderen Anwendung oder Formatversion.".into());
     }
@@ -114,7 +124,7 @@ mod tests {
             markierung: Some("UZ-04".into()),
             ..Default::default()
         };
-        s.fach = s.fach.vorschlag();
+        s.fach = Some(Fach::default().vorschlag());
         speichern(&file, &p, &s).unwrap();
         assert_eq!(lesen(&file, &p).unwrap(), s);
         assert!(speichern(&file, &p, &Stand::default()).is_err());

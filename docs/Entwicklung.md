@@ -14,7 +14,9 @@ Aus [KIONOV.plan, Stand bf3fb6e](https://github.com/KION-OV/plan/tree/bf3fb6e9d3
 | [app.rs](../src/app.rs) | Arbeitsbereich, Suche, Astra, Tastatur, Verlauf und Wechsel des Modells |
 | [design.rs](../src/design.rs) und [anzeige.rs](../src/anzeige.rs) | Schriften, Menü, Symbole, Farben, Kennzahlen und Zeichenflächen |
 | [profil.rs](../src/profil.rs) | Identität und Einstiegstexte von KIONOV.timber |
-| [fach.rs](../src/fach.rs) | Fachzustand, Eingabeprüfung, lokaler Vorschlag und Arbeitsfläche |
+| [fach.rs](../src/fach.rs) | Fachzustand, P27-Auftrag, Vorschlag, Rückgabe und Testauszug |
+| [anschluss.rs](../src/anschluss.rs) | Einbautransformationen, Teile, Bohrungen und Prüfergebnisse |
+| [detail.rs](../src/detail.rs) | Drei Ansichten, Auswahl, Revisionen, Stückliste und Rückgabe |
 | [auswertung.rs](../src/auswertung.rs) | Geometrie für die Anschlussplanung |
 | [kplan.rs](../src/kplan.rs) und [plan.rs](../src/plan.rs) | SQLite-Leser, Inhaltsprüfung, Typzuordnung und Ebenen |
 | [ansicht.rs](../src/ansicht.rs) | Grundriss, Objektliste, Filter, Zoom und Auswahl |
@@ -36,6 +38,6 @@ Die Sichtprobe in diesem Repository stammt aus der nativen Windows-Anwendung. Di
 
 ## Grenzen des aktuellen Stands
 
-Explosionsdarstellung und Prüftabelle illustrieren den Ablauf. Statik, Randabstände und Fertigungsdaten benötigen eigene Nachweise.
+Die Prüfung gilt für das synthetische H-08-Bohrbild mit festen Achszuordnungen. Statik, Randabstände und Fertigungsdaten benötigen eigene Nachweise.
 
 Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele keinen Netzzugriff. Aus Quellstand und Nutzertexten können vertrauliche Daten in einem selbst gespeicherten Entwurf entstehen. Nur synthetische Testfälle in dieses Repository aufnehmen. Das betrifft auch Bildschirmfotos und Ausgaben der Kommandozeile.

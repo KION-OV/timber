@@ -6,7 +6,7 @@ Für die lokale Galerie nach dem Klonen [Design.html](Design.html) im Browser ö
 
 ## Aus der laufenden Anwendung
 
-Diese Bilder stammen aus dem Windows-Build. Die Größen bezeichnen logische Fenstermaße. Je nach Skalierung des Bildschirms hat die PNG-Datei mehr Pixel.
+Diese Bilder zeigen den Windows-Build vor TIMBER-01. Der aktuelle Arbeitsplatz zeichnet den Anschluss aus den lokalen Geometriedaten. Die Größen bezeichnen logische Fenstermaße. Je nach Skalierung des Bildschirms hat die PNG-Datei mehr Pixel.
 
 ### Arbeitsplatz
 

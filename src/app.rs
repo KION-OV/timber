@@ -74,6 +74,7 @@ pub struct App {
     seite: Seite,
     letzte: Seite,
     plan: Plan,
+    detail: crate::detail::Detail,
     stand: Stand,
     gesichert: Stand,
     wahl: Option<String>,
@@ -132,9 +133,10 @@ impl App {
             letzte: seite,
             details: false,
             schmal: false,
+            detail: Default::default(),
+            stand: Stand::neu(&p),
+            gesichert: Stand::neu(&p),
             plan: p,
-            stand: Stand::default(),
-            gesichert: Stand::default(),
             wahl,
             historie: Vec::new(),
             wieder: Vec::new(),
@@ -184,6 +186,12 @@ impl App {
         };
         if let Some(s) = s {
             let vorher = std::mem::replace(&mut self.stand, s.vorher);
+            // Eine bereits kopierte Rückgabe kann Undo nicht aus der Zwischenablage holen.
+            if let (Some(alt), Some(neu)) = (&vorher.fach, &mut self.stand.fach) {
+                if alt.kopiert.is_some() {
+                    neu.kopiert.clone_from(&alt.kopiert);
+                }
+            }
             let name = s.titel;
             self.melden(
                 format!(
@@ -209,7 +217,7 @@ impl App {
     }
     fn empfehlung(&self) -> String {
         if self.plan.bezug.beispiel {
-            self.stand.fach.empfehlung()
+            self.stand.fach.as_ref().unwrap().empfehlung()
         } else {
             fach::pruefe(&self.plan)
         }
@@ -218,7 +226,20 @@ impl App {
         let alt = self.stand.clone();
         let text = self.empfehlung();
         if self.plan.bezug.beispiel {
-            self.stand.fach = alt.fach.vorschlag();
+            if fach::auftrag(&self.plan).is_err() {
+                self.melden("Quellstand nicht mehr gültig.", true);
+                return;
+            }
+            self.stand.fach = alt.fach.as_ref().map(fach::Fach::vorschlag);
+            self.detail.schnitt();
+            self.stand.markierung = None;
+            self.stand.vorschlag = None;
+            self.merke(alt, "Astra · Prüftext");
+            self.melden(
+                "Prüftext unter Rückgabe vorbereitet. Keine Übertragung.",
+                false,
+            );
+            return;
         }
         self.stand.vorschlag = Some(text);
         self.stand.markierung = self.wahl.clone();
@@ -236,7 +257,8 @@ impl App {
         };
         self.wahl = startziel(&p);
         self.plan = p;
-        self.stand = Stand::default();
+        self.detail = Default::default();
+        self.stand = Stand::neu(&self.plan);
         self.gesichert = self.stand.clone();
         self.historie.clear();
         self.wieder.clear();
@@ -308,6 +330,7 @@ impl App {
             },
             Datei::Entwurf => match entwurf::lesen(path, &self.plan) {
                 Ok(s) => {
+                    self.detail = Default::default();
                     self.stand = s.clone();
                     self.gesichert = s;
                     self.historie.clear();
@@ -402,6 +425,14 @@ impl App {
                 Some(i),
             ));
         }
+        if self.plan.bezug.beispiel && !q.is_empty() {
+            for i in 0..4 {
+                let name = format!("H-08 · S-03 / T-08 · B-08 · Stift ST-{:02}", i + 1);
+                if name.to_lowercase().contains(&q) {
+                    v.push((name, Seite::Arbeit, Some(i)));
+                }
+            }
+        }
         for (titel, z) in [
             (BEREICH, Seite::Arbeit),
             ("Projektstand", Seite::Projekt),
@@ -474,7 +505,9 @@ impl App {
                     }
                 });
             if let Some((z, index)) = action {
-                if let Some(i) = index {
+                if let (Seite::Arbeit, Some(i)) = (z, index) {
+                    self.detail.waehlen(i)
+                } else if let Some(i) = index {
                     let e = &self.plan.teile[i];
                     self.wahl = Some(e.token.clone());
                     self.plan.aktiv = e.geschoss;
@@ -592,7 +625,7 @@ impl App {
                     let p = &self.plan;
                     let status = if self.offen() {
                         "Ungesicherter Entwurf"
-                    } else if self.gesichert != Stand::default() {
+                    } else if self.gesichert != Stand::neu(p) {
                         "Lokal gesichert"
                     } else {
                         "Unverändert"
@@ -732,7 +765,7 @@ impl App {
             ui.label(title(OBJEKT, 19.));
             ui.label(txt(QUELLE));
             ui.add_space(6.);
-            for (name, value) in self.stand.fach.fakten() {
+            for (name, value) in self.stand.fach.as_ref().unwrap().fakten() {
                 textzeile(ui, name, &value);
             }
         } else if let Some(v) = self.auswahl() {
@@ -811,11 +844,30 @@ impl App {
         };
         ui.add_space(3.);
         ui.label(&hint);
+        if demo {
+            let f = self.stand.fach.as_ref().unwrap();
+            if !f.frage.is_empty() {
+                ui.label(txt(if f.entwurf.is_some() {
+                    "Lokaler Ergebnisentwurf liegt vor."
+                } else {
+                    "Prüftext unter Rückgabe bearbeitbar."
+                }));
+            }
+        }
         ui.add_space(4.);
         if primary(
             ui,
             if demo {
-                AKTION
+                if self
+                    .stand
+                    .fach
+                    .as_ref()
+                    .is_some_and(|f| !f.frage.is_empty())
+                {
+                    "Prüftext neu erstellen"
+                } else {
+                    AKTION
+                }
             } else {
                 "Prüfhinweis vormerken"
             },
@@ -915,7 +967,7 @@ impl App {
             match seite{
                 Seite::Arbeit if self.plan.bezug.beispiel=>{
                     let alt=self.stand.clone();
-                    self.stand.fach.zeigen(ui,&self.plan);
+                    self.detail.zeigen(ui,self.stand.fach.as_mut().unwrap(),&self.plan);
                     if self.stand!=alt{
                         self.stand.vorschlag=None;
                         if !(ui.input(|i|i.pointer.any_down())&&self.historie.last().is_some_and(|s|s.titel=="Fachwerte")&&self.gesichert!=alt){

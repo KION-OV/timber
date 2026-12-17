@@ -75,33 +75,6 @@ pub fn flaeche(ui: &mut Ui, h: f32, dark: bool) -> (Painter, Rect, Response) {
     p.rect_filled(r, 9, if dark { NAVY } else { PAPER });
     (p, r.shrink(12.), resp)
 }
-pub fn motiv(
-    ui: &mut Ui,
-    bytes: &'static [u8],
-    name: &'static str,
-    height: f32,
-) -> (Painter, Rect, Response) {
-    let key = Id::new(name);
-    let tex = ui
-        .ctx()
-        .data(|d| d.get_temp::<TextureHandle>(key))
-        .unwrap_or_else(|| {
-            let t = texture(ui.ctx(), name, bytes);
-            ui.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
-            t
-        });
-    let (p, r, resp) = flaeche(ui, height, name != "timber");
-    let size = tex.size_vec2();
-    let f = (r.width() / size.x).min(r.height() / size.y);
-    let bild = Rect::from_center_size(r.center(), size * f);
-    p.image(
-        tex.id(),
-        bild,
-        Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-        WHITE,
-    );
-    (p, bild, resp)
-}
 pub fn flaechenhoehe(ui: &Ui) -> f32 {
     (ui.ctx().screen_rect().height() - 536.).clamp(218., 480.)
 }

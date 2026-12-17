@@ -1,9 +1,11 @@
 //! Eigenständiger Einstieg. Kein lokaler PLAN-Checkout und kein Server erforderlich.
+mod anschluss;
 mod ansicht;
 mod anzeige;
 mod app;
 mod auswertung;
 mod design;
+mod detail;
 mod entwurf;
 mod fach;
 mod kplan;
@@ -62,13 +64,13 @@ fn main() -> Result<(), String> {
     };
     if pruefen {
         let d = fach::Fach::default();
-        if !d.gueltig() || !d.vorschlag().gueltig() {
+        if quelle.bezug.beispiel && !d.vorschlag().pruefe_stand(&quelle) {
             return Err("Fachbeispiel ungültig.".into());
         }
         println!(
             "{}",
             serde_json::json!({"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),
-            "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":quelle.bezug.beispiel.then(||d.empfehlung())})
+            "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":quelle.bezug.beispiel.then(||d.vorschlag().rueckgabe(&quelle).unwrap())})
         );
         return Ok(());
     }
