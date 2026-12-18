@@ -141,6 +141,30 @@ pub fn bericht(w: &Werk, p: &Plan) -> String {
                 t.form.anfang,
                 t.form.ende
             );
+            if let Some(text) = t.wand_bericht() {
+                let _ = write!(
+                    out,
+                    "<section><h3>Wandzuschnitt {} · Revision {}</h3><p>{}</p>",
+                    html(&t.id),
+                    html(&t.revision),
+                    html(&text)
+                );
+                if t.wandtreu() && t.profil().len() == 4 && t.form_ok() {
+                    let [h, l, _] = t.mass;
+                    let _=write!(out,"<svg role='img' aria-label='Wandansicht außen und innen' viewBox='0 0 {l} {h}'>");
+                    for (a, b, col) in [(0, 1, "#164565"), (3, 2, "#00838b")] {
+                        let p = t.profil();
+                        let links = h - t.stirn(p[a])[1][0];
+                        let rechts = h - t.stirn(p[b])[1][0];
+                        let _=write!(out,"<path d='M0 {h} V{links} L{l} {rechts} V{h} Z' stroke='{col}' stroke-width='{}' fill='none'/>",l/260.);
+                    }
+                    for x in &t.form.abtrag {
+                        let _=write!(out,"<rect x='{}' y='{}' width='{}' height='{}' fill='#d4e4ea' stroke='#164565' stroke-width='{}'/>",x.start[1],h-x.start[0]-x.mass[0],x.mass[1],x.mass[0],l/500.);
+                    }
+                    out.push_str("</svg><p>Wandkopf außen dunkelblau, innen türkis. Abträge in Projektion.</p>");
+                }
+                out.push_str("</section>");
+            }
             for r in &t.form.abtrag {
                 let _ = write!(
                     out,

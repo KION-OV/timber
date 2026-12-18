@@ -11,6 +11,8 @@ pub(crate) struct Decken {
 #[derive(Deserialize, Default)]
 pub(crate) struct Volumen {
     #[serde(default)]
+    pub bodies: Vec<Value>,
+    #[serde(default)]
     pub forms: BTreeMap<u32, Value>,
 }
 #[derive(Deserialize)]
@@ -65,25 +67,7 @@ impl Decken {
         vol: Volumen,
         ids: &[(u32, String)],
     ) -> Result<(), String> {
-        for (id, form) in vol.forms {
-            let mut treffer = ids.iter().filter(|(k, _)| *k == id);
-            let token = &treffer
-                .next()
-                .ok_or_else(|| format!("BIM-10 · Wand {id} fehlt"))?
-                .1;
-            if treffer.next().is_some() {
-                return Err(format!("BIM-10 · Wand {id} ist mehrdeutig"));
-            }
-            let t = teile
-                .iter_mut()
-                .find(|t| t.token == *token)
-                .ok_or("Wand fehlt")?;
-            t.raum.bim = Some(form);
-            t.raum.hinweis =
-                "BIM-10 · Wandform anhand der Quelle als eigenes Werkstück nachbilden und belegen"
-                    .into();
-            t.art = "Wand · BIM-10".into();
-        }
+        super::wand::lesen(h, other, teile, ids, vol)?;
         let mut tokens: HashSet<_> = teile.iter().map(|t| t.token.clone()).collect();
         for e in other.iter().filter(|e| e.slot.starts_with("decke/")) {
             if e.token.trim().is_empty() || !tokens.insert(e.token.clone()) {

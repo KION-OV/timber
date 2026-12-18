@@ -60,7 +60,7 @@ daten!(Bohrung {
     quelle: String,
     achse: Achse
 });
-daten!(Teil{#[serde(default,skip_serializing_if="String::is_empty")] formbeleg:String,#[serde(default,skip_serializing_if="Vec::is_empty")] aufspannungen:Vec<crate::werkzeug::maschine::Aufspannung>,#[serde(default)] planraum:Option<crate::plan::raum::Raum>,#[serde(default)] ersatz_z:Option<f64>,#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
+daten!(Teil{#[serde(default,skip_serializing_if="String::is_empty")] wandabgleich:String,#[serde(default,skip_serializing_if="String::is_empty")] formbeleg:String,#[serde(default,skip_serializing_if="Vec::is_empty")] aufspannungen:Vec<crate::werkzeug::maschine::Aufspannung>,#[serde(default)] planraum:Option<crate::plan::raum::Raum>,#[serde(default)] ersatz_z:Option<f64>,#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
 daten!(Stift{id:String,revision:String,typ:String,achse:Achse,teile:Vec<String>});
 daten!(Gruppe{id:String,revision:String,toleranz:Option<f64>,teile:Vec<Teil>,stifte:Vec<Stift>});
 daten!(Projekt{name:String,gruppen:Vec<Gruppe>,nachweis:String,pruefer:String});
@@ -91,11 +91,14 @@ impl Achse {
 impl Teil {
     pub fn basis(&self) -> Option<V> {
         match (&self.plan_id, &self.planraum) {
-            (Some(_), Some(r)) => Some([
-                r.a.x * 1000.,
-                r.a.y * 1000.,
-                r.basis.map(|x| x * 1000.).or(self.ersatz_z)?,
-            ]),
+            (Some(_), Some(r)) => Some(add(
+                r.wand.as_ref().map_or([0.; 3], |w| w.versatz),
+                [
+                    r.a.x * 1000.,
+                    r.a.y * 1000.,
+                    r.basis.map(|x| x * 1000.).or(self.ersatz_z)?,
+                ],
+            )),
             (None, None) => Some([0.; 3]),
             _ => None,
         }
@@ -105,6 +108,7 @@ impl Teil {
     }
     pub fn verknuepfen(&mut self, id: String, r: crate::plan::raum::Raum) {
         let vorher = self.einbau();
+        self.wandabgleich.clear();
         self.formbeleg.clear();
         self.plan_id = Some(id);
         self.planraum = Some(r);
@@ -277,6 +281,9 @@ impl Gruppe {
             e.push("Kennungen fehlen oder sind doppelt".into());
         }
         for t in &self.teile {
+            if let Err(grund) = t.wand_geprueft() {
+                e.push(format!("{} · {grund}", t.id));
+            }
             if let Some(r) = &t.planraum {
                 if !r.hinweis.is_empty() && t.formbeleg.trim().is_empty() {
                     e.push(format!("{} · {}", t.id, r.hinweis))
@@ -401,7 +408,8 @@ impl Projekt {
     pub fn menge_offen(&self, t: &Teil) -> bool {
         let Some(id) = &t.plan_id else { return false };
         let Some(r) = &t.planraum else { return true };
-        (!r.hinweis.is_empty() && t.formbeleg.trim().is_empty())
+        t.wand_geprueft().is_err()
+            || (!r.hinweis.is_empty() && t.formbeleg.trim().is_empty())
             || self.gruppen.iter().flat_map(|g| &g.teile).any(|x| {
                 !std::ptr::eq(x, t)
                     && (x.plan_id.as_ref() == Some(id)

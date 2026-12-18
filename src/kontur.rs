@@ -84,8 +84,8 @@ impl Teil {
             let [l, r] = self.stirn(a);
             if !(0. ..=self.mass[1]).contains(&a[0])
                 || !(0. ..=self.mass[2]).contains(&a[1])
-                || l[0] < 0.
-                || r[0] > self.mass[0]
+                || l[0] < -EPS
+                || r[0] > self.mass[0] + EPS
                 || r[0] - l[0] < EPS
                 || orient(a, b, p[(i + 2) % n]).abs() < 1e-9
             {

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 #[path = "bim.rs"]
 pub mod bim;
+#[path = "wand.rs"]
+pub mod wand;
 #[derive(Clone, Deserialize)]
 pub(super) struct Eintrag {
     pub(super) slot: String,
@@ -56,6 +58,8 @@ struct Treppe {
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Raum {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wand: Option<wand::Zuschnitt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bim: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hinweis: String,
@@ -84,7 +88,14 @@ impl Raum {
             z(self.ffb),
             z(self.lichte),
             z(self.basis),
-            self.loecher.len()
+            self.wand.as_ref().map_or_else(
+                || self
+                    .bim
+                    .as_ref()
+                    .and_then(|b| b["oeffnungen"].as_array())
+                    .map_or(self.loecher.len(), Vec::len),
+                |w| w.form.abtrag.len()
+            )
         )
     }
 }

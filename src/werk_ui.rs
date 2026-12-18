@@ -14,6 +14,7 @@ pub struct Editor {
     sig: String,
     meldung: String,
     import: Option<Projekt>,
+    vor_revision: Option<Projekt>,
     auswahl: Option<serde_json::Value>,
     bestaetigt: Option<String>,
     aktuell: usize,
@@ -358,6 +359,12 @@ pub(crate) fn aus_plan(p: &Plan, id: &str) -> Result<Teil, String> {
     if !t.raum.hinweis.is_empty() {
         return Ok(teil);
     }
+    if let Some(a) = &t.raum.wand {
+        teil.mass = a.mass;
+        teil.drehung = a.drehung;
+        teil.form = a.form.clone();
+        return Ok(teil);
+    }
     teil.material = t.raum.stoff.clone();
     if !t.raum.umriss.is_empty() {
         teil.mass = [
@@ -388,7 +395,59 @@ pub(crate) fn aus_plan(p: &Plan, id: &str) -> Result<Teil, String> {
     }
     Ok(teil)
 }
-fn teile(ui: &mut Ui, g: &mut Gruppe, p: &Plan, wahl: Option<&str>) {
+fn wandabgleich(ui: &mut Ui, t: &mut Teil, i: usize, ersetzen: &mut Option<usize>) {
+    if !t.bimwand() {
+        return;
+    }
+    ui.separator();
+    ui.label(bold("Wandzuschnitt · BIM-10", 14.));
+    if let Some(a) = t.planraum.as_ref().and_then(|r| r.wand.as_ref()) {
+        ui.label(txt(a.text()));
+        ui.label(txt("Lokale Achsen · X nach oben, Y entlang der Wand, Z von außen nach innen. Der Versatz bezieht sich auf die äußere Rohteilecke."));
+        for o in &a.form.abtrag {
+            ui.label(txt(format!(
+                "{} · Brüstung {:.2} · ab {:.2} · Breite {:.2} · Höhe {:.2} mm",
+                o.id, o.start[0], o.start[1], o.mass[1], o.mass[0]
+            )));
+        }
+        if !t.wandtreu() {
+            ui.colored_label(
+                WARNUNG,
+                "Werkstück und PLAN-Zuschnitt weichen voneinander ab.",
+            );
+            feld(ui, "Beleg für abweichende Geometrie", &mut t.formbeleg);
+        }
+        if ui.button("Vergleichsstand sichern und PLAN-Zuschnitt einsetzen").on_hover_text("Ersetzt Maße, Drehung, Profil und alle Abträge. Versatz und lokale Bohrungen bleiben erhalten. Werkzeugdaten bleiben bei unveränderten Öffnungen erhalten.").clicked(){*ersetzen=Some(i);}
+    }
+    match t.wand_pruefbar() {
+        Err(e) => {
+            ui.colored_label(WARNUNG, e);
+        }
+        Ok(()) => {
+            let mut ok = t.wand_geprueft().is_ok();
+            if ui
+                .checkbox(&mut ok, "Holzwerkstück, Zuschnitt und Öffnungen geprüft")
+                .changed()
+            {
+                t.wandabgleich = if ok { t.wandstand() } else { String::new() };
+            }
+        }
+    }
+}
+fn teile(ui: &mut Ui, g: &mut Gruppe, p: &Plan, wahl: Option<&str>, ersetzen: &mut Option<usize>) {
+    if p.teile.iter().any(|b| b.raum.art == "BIM-10") {
+        ui.collapsing("Wand aus PLAN auswählen",|ui|{
+ ui.label(txt("Die Oberfläche legt den Werkstoff nicht fest. Prüfe den Aufbau und wähle Holz am Teil ausdrücklich aus."));
+ for b in p.teile.iter().filter(|b|b.raum.art=="BIM-10"){
+ ui.separator();
+ ui.label(format!("{} · {}",p.ebenen.get(b.geschoss).map_or("Ebene offen",String::as_str),b.label()));
+ if let Some(w)=&b.raum.wand{ui.label(txt(w.text()));}else{ui.colored_label(WARNUNG,&b.raum.hinweis);}
+ if ui.add_enabled(g.teile.len()<500&&!g.teile.iter().any(|t|t.plan_id.as_ref()==Some(&b.token)),Button::new(format!("{} als Werkstück übernehmen",b.token))).clicked(){
+ if let Ok(t)=aus_plan(p,&b.token){g.teile.push(t);}
+ }
+ }
+ });
+    }
     ui.label(txt(
         "Maße in mm · Bezug XYZ, Z nach oben · Nullmaße und unbestätigte Lagen bleiben offen.",
     ));
@@ -412,12 +471,13 @@ fn teile(ui: &mut Ui, g: &mut Gruppe, p: &Plan, wahl: Option<&str>) {
  if let Some(i)=p.index(id){if t.planraum.as_ref()!=Some(&p.teile[i].raum)&&ui.button("PLAN-Bezug bei gleicher Einbaulage aktualisieren").clicked(){t.verknuepfen(id.clone(),p.teile[i].raum.clone());}}
  }
                 if let Some(id)=&t.plan_id{
- if ui.button("Maße und Orientierung erneut aus PLAN holen").on_hover_text("Ersetzt Rohmaße, Drehung und Plattenprofil. Lokale Versätze und Bohrungen bleiben erhalten.").clicked(){
+ if !t.bimwand()&&ui.button("Maße und Orientierung erneut aus PLAN holen").on_hover_text("Ersetzt Rohmaße, Drehung und Plattenprofil. Lokale Versätze und Bohrungen bleiben erhalten.").clicked(){
  if let Ok(neu)=aus_plan(p,id){t.mass=neu.mass;t.drehung=neu.drehung;
  if neu.planraum.as_ref().is_some_and(|r|!r.umriss.is_empty()){t.form=neu.form;}
  t.formbeleg.clear();t.planraum=neu.planraum;t.lage_bestaetigt=false;t.bohrbild_vollstaendig=false;}
  }}
                 teil(ui, t);
+                wandabgleich(ui,t,i,ersetzen);
                 if ui.button("Teil entfernen").clicked() {
                     del = Some(i)
                 }
@@ -575,13 +635,14 @@ impl Editor {
             let befunde = w.projekt.werkzeugpruefung();
             if let Some(g) = w.projekt.gruppen.get_mut(self.gruppe) {
                 let mut del = false;
+                let mut ersetzen = None;
                 ui.push_id(self.gruppe,|ui|{
  if self.tab==1{
  feld(ui,"Anschluss",&mut g.id);feld(ui,"Revision",&mut g.revision);
  let mut aktiv=g.toleranz.is_some();
  if ui.checkbox(&mut aktiv,"Achsabstand festlegen · maximal in mm").changed(){g.toleranz=aktiv.then_some(0.);}
  if let Some(t)=&mut g.toleranz{ui.add(DragValue::new(t).speed(0.05).range(0.0..=1_000_000.0).suffix(" mm"));}
- teile(ui,g,p,wahl);
+ teile(ui,g,p,wahl,&mut ersetzen);
  ui.separator();del=ui.button("Baugruppe entfernen").clicked();
  }else{
  self.kamera.bild(ui,g,&befunde);
@@ -610,6 +671,11 @@ impl Editor {
  });
                 if del {
                     w.projekt.gruppen.remove(self.gruppe);
+                } else if let Some(i) = ersetzen {
+                    if self.sichern(w) {
+                        w.projekt.gruppen[self.gruppe].teile[i].wand_neu();
+                        self.meldung="PLAN-Zuschnitt eingesetzt. Prüfe Versatz, Bohrungen, Aufspannungen und Revision.".into();
+                    }
                 }
             } else {
                 ui.label("Lege eine Baugruppe an oder importiere Fachdaten über Austausch.");
@@ -693,6 +759,18 @@ impl Editor {
                             .find(|x| x.id == g.id)
                             .and_then(|x| x.teile.iter().find(|x| x.id == t.id))
                         {
+                            if (t.bimwand() || v.bimwand()) && t != v {
+                                ui.label(txt(format!(
+                                    "Vorher · {}",
+                                    v.wand_bericht()
+                                        .unwrap_or_else(|| "Keine BIM-10-Wand".into())
+                                )));
+                                ui.label(txt(format!(
+                                    "Jetzt · {}",
+                                    t.wand_bericht()
+                                        .unwrap_or_else(|| "Keine BIM-10-Wand".into())
+                                )));
+                            }
                             if v.aufspannungen != t.aufspannungen {
                                 ui.label(format!("{} / {} · Aufspannung geändert", g.id, t.id));
                             }
@@ -707,6 +785,20 @@ impl Editor {
                 }
                 if ui.button("Diesen Stand wiederherstellen").clicked() {
                     w.projekt = a.clone();
+                    for t in w
+                        .projekt
+                        .gruppen
+                        .iter_mut()
+                        .flat_map(|g| &mut g.teile)
+                        .filter(|t| t.bimwand())
+                    {
+                        t.wandabgleich.clear();
+                        t.lage_bestaetigt = false;
+                        t.bohrbild_vollstaendig = false;
+                        for s in &mut t.aufspannungen {
+                            s.bestaetigt = false;
+                        }
+                    }
                 }
             }
         } else if self.tab == 3 {
@@ -715,6 +807,7 @@ impl Editor {
             self.ausgabe(ui, w, p)
         }
         if alt != w.projekt {
+            self.vor_revision = None;
             self.import = None;
         }
         if alt.gruppen != w.projekt.gruppen {
@@ -768,6 +861,7 @@ impl Editor {
             }
         }
         if ui.button("Baugruppe ergänzen oder aktualisieren").clicked() {
+            self.vor_revision = None;
             self.import = None;
             let result = daten(&path)
                 .and_then(|b| {
@@ -814,6 +908,7 @@ impl Editor {
             }
         }
         if ui.button("Projektdatei als Vorschau lesen").clicked() {
+            self.vor_revision = None;
             self.import = None;
             match daten(&path).and_then(|b|serde_json::from_slice::<Projekt>(&b).map_err(|e|e.to_string())){
  Ok(a) if a.begrenzt() && a.gruppen.iter().flat_map(|x|&x.teile).all(|t|t.plan_id.is_none())=>{self.import=Some(a);self.meldung.clear();}
@@ -824,6 +919,7 @@ impl Editor {
             .button("Einzelteil als Revisionsvorschau lesen")
             .clicked()
         {
+            self.vor_revision = None;
             self.import = None;
             let result = daten(&path)
                 .and_then(|b| serde_json::from_slice::<Teil>(&b).map_err(|e| e.to_string()))
@@ -844,6 +940,7 @@ impl Editor {
                         return Err("Gleicher Objektbezug und neue Revision erforderlich.".into());
                     }
                     t.bohrbild_vollstaendig = false;
+                    t.wandabgleich.clear();
                     *alt = t;
                     if !a.begrenzt() {
                         return Err("Zu viele Bearbeitungen.".into());
@@ -890,6 +987,9 @@ impl Editor {
                     t.id,
                     t.planraum.as_ref().unwrap().beschreibung()
                 )));
+                if let Some(text) = t.wand_bericht() {
+                    ui.label(txt(text));
+                }
             }
             for f in a.funde() {
                 let status = vorher
@@ -906,9 +1006,22 @@ impl Editor {
                 .clicked()
                 && self.sichern(w)
             {
+                if let Some(v) = self.vor_revision.as_ref() {
+                    if w.verlauf.last() != Some(v) {
+                        if w.verlauf.len() >= 40 {
+                            self.meldung =
+                                "Platz für früheren PLAN-Stand im Verlauf schaffen.".into();
+                            return;
+                        }
+                        w.verlauf.push(v.clone());
+                    }
+                    self.aktuell = w.verlauf.len() - 1;
+                }
+                self.vor_revision = None;
                 w.projekt = self.import.take().unwrap();
                 self.tab = 0;
             } else if ui.button("Import abbrechen").clicked() {
+                self.vor_revision = None;
                 self.import = None
             }
         }
@@ -917,9 +1030,11 @@ impl Editor {
                 .button("Früheren PLAN-Entwurf zur Neuzuordnung lesen")
                 .clicked()
         {
+            self.vor_revision = None;
             self.import = None;
             match crate::entwurf::revision(&path, p) {
-                Ok(a) => {
+                Ok((vorher, a)) => {
+                    self.vor_revision = Some(vorher);
                     self.import = Some(a);
                     self.meldung =
                         "Früherer Stand · Lagen aller PLAN-Teile erneut bestätigen.".into()
@@ -1036,6 +1151,9 @@ impl Editor {
         for g in &m.gruppen {
             ui.label(bold(format!("{} · {}", g.id, g.revision), 14.));
             for t in &g.teile {
+                if let Some(text) = t.wand_bericht() {
+                    ui.label(txt(text));
+                }
                 if m.menge_offen(t) {
                     ui.colored_label(
                         WARNUNG,
@@ -1138,14 +1256,11 @@ impl Editor {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    #[test]
-    fn ruestplan_im_editor() {
+    pub(crate) fn klickfolge(p: &Plan, stand: &mut crate::entwurf::Stand, aktionen: &[&str]) {
         let ctx = Context::default();
         crate::design::style(&ctx);
-        let p = Plan::neu();
-        let mut stand = crate::entwurf::Stand::neu(&p);
         let mut editor = Editor::default();
         let mut zeit = 0.;
         {
@@ -1164,14 +1279,7 @@ mod tests {
                     },
                 )
             };
-            for name in [
-                "Neue Baugruppe",
-                "Teil hinzufügen",
-                "Teil 1",
-                "Aufspannungen und Maschinenlage",
-                "Aufspannung ergänzen",
-                "Spannzone ergänzen",
-            ] {
+            for &name in aktionen {
                 frame(vec![]);
                 let out = frame(vec![]);
                 let pos = out
@@ -1201,6 +1309,23 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn ruestplan_im_editor() {
+        let p = Plan::neu();
+        let mut stand = crate::entwurf::Stand::neu(&p);
+        klickfolge(
+            &p,
+            &mut stand,
+            &[
+                "Neue Baugruppe",
+                "Teil hinzufügen",
+                "Teil 1",
+                "Aufspannungen und Maschinenlage",
+                "Aufspannung ergänzen",
+                "Spannzone ergänzen",
+            ],
+        );
         assert_eq!(
             stand.werk.projekt.gruppen[0].teile[0].aufspannungen[0]
                 .zonen

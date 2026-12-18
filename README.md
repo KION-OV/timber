@@ -44,6 +44,8 @@ Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**
 - **Strg+Z** und **Strg+Y** nehmen Änderungen zurück oder wiederholen sie. Im Textfeld gilt die lokale Textbearbeitung.
 - **F1** öffnet die Hilfe. Bei schmalem Fenster liegen Auswahl und Astra unter **Details**.
 
+Unter **Bearbeiten → Wand aus PLAN auswählen** stehen BIM-10-Wände mit Zuschnitt und Öffnungen zur Wahl. Prüfe Werkstoff, Faserrichtung, Dachanschluss und Einbaulage vor der Bestätigung. [Wandzuschnitt bearbeiten](docs/Werkplanung.md#wandzuschnitt-aus-bim-10)
+
 Bei Format 2 übernimmt timber vorhandene Geschosshöhen, Plattenumrisse, Treppenöffnungen und dauerhafte Objektkennungen. Bezugshöhe und eigene Versätze sind getrennt. Unter **Austausch** kannst du den persönlichen Auftrag aus PLAN auswählen. Die tatsächlichen Zeichenobjekte liefern die Modellgrundlage. Ergänze fehlende Fachangaben unter **Bearbeiten**.
 
 ## Entwickeln und prüfen

@@ -36,6 +36,17 @@ impl Bauteil {
         (self.b.x - self.a.x).hypot(self.b.y - self.a.y)
     }
     pub fn label(&self) -> String {
+        if self.raum.art == "BIM-10" {
+            return format!(
+                "Wand · BIM-10 {} · {}",
+                if self.raum.wand.is_some() {
+                    "Zuschnitt"
+                } else {
+                    "offen"
+                },
+                self.token
+            );
+        }
         format!("{} · {}", self.art, self.token)
     }
 }
@@ -240,7 +251,7 @@ impl Plan {
                 }
             }
         }
-        let mut waende = vec![];
+        let mut wandobjekte = vec![];
         let mut teile = Vec::with_capacity(bild.rows.len());
         for (token, row) in &bild.rows {
             if stop.load(Ordering::Relaxed) {
@@ -272,8 +283,8 @@ impl Plan {
                     return Err(format!("Widersprüchliche Wand für {token}."));
                 }
             }
-            if kind == "wall" {
-                waende.push((e.id, token.clone()));
+            if matches!(kind, "wall" | "window" | "door") {
+                wandobjekte.push((e.id, token.clone()));
             }
             teile.push(Bauteil {
                 token: token.clone(),
@@ -309,7 +320,7 @@ impl Plan {
             &mut other,
             &mut teile,
             h.book.volumes,
-            &waende,
+            &wandobjekte,
         )?;
         let meta = h.book.meta;
         Ok(Self {

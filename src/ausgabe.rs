@@ -166,6 +166,16 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
                     zelle(&t.id)
                 );
             }
+            if let Some(text) = t.wand_bericht() {
+                out += &format!(
+                    "{kopf};{};{};Wandzuschnitt;{};0;;;;;;;;;{};{}\r\n",
+                    zelle(&t.id),
+                    zelle(&t.revision),
+                    zelle(&text),
+                    zelle(t.plan_id.as_deref().unwrap_or_default()),
+                    zelle(&t.id)
+                );
+            }
             if m.menge_offen(t) {
                 out += &format!(
                     "{kopf};{};{};Menge offen;PLAN-Bezug prüfen;;;;;;;;;;{};{}\r\n",
@@ -259,8 +269,16 @@ pub fn pruefpaket(w: &Werk, p: &Plan) -> Result<Vec<u8>, String> {
         return Err("Offene Punkte, Prüfperson und Fachnachweise klären.".into());
     }
 
+    let mut zuschnitte = vec![];
+    for g in &m.gruppen {
+        for t in &g.teile {
+            if let Some(text) = t.wand_bericht() {
+                zuschnitte.push(json!({"group":g.id,"part":t.id,"revision":t.revision,"source":t.plan_id,"corners":t.profil().into_iter().map(|q|t.stirn(q)).collect::<Vec<_>>(),"installed":t.einbau(),"angles":t.drehung,"cuts":t.form.abtrag,"description":text}));
+            }
+        }
+    }
     let status = format!("Werkstatt · nur mit gültiger Signatur · {}", hash(m));
-    let v = json!({"purpose":"KIONOV.timber/workshop/1","source":p.bezug,"unit":"mm","project":m,"toolChecks":m.werkzeugpruefung(),"findings":m.funde(),"partsCsv":csv(m,&status),"digest":hash(m)});
+    let v = json!({"purpose":"KIONOV.timber/workshop/1","source":p.bezug,"unit":"mm","project":m,"toolChecks":m.werkzeugpruefung(),"findings":m.funde(),"wallCuts":zuschnitte,"partsCsv":csv(m,&status),"digest":hash(m)});
     serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())
 }
 fn schluessel(p: &Plan) -> PathBuf {

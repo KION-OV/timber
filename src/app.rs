@@ -851,7 +851,11 @@ impl App {
                     &format!("{} mm", zahl(1000. * v.dicke, 0)),
                 );
             }
-            if v.hoehe > 0. {
+            if let Some(w) = &v.raum.wand {
+                ui.label(txt(w.text()));
+            } else if v.raum.art == "BIM-10" {
+                ui.colored_label(WARNUNG, &v.raum.hinweis);
+            } else if v.hoehe > 0. {
                 textzeile(ui, "Höhe", &format!("{} m", zahl(v.hoehe, 2)));
             }
             if let Some(host) = &v.bezug {

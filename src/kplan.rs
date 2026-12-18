@@ -258,7 +258,7 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         let file = root.join("Test.kplan");
-        let project=br#"{"book":{"meta":{"project":"Leseprobe","uid":"LOCAL-1","revision":"D"}},"levels":[[1]],"other":[]}"#.to_vec();
+        let project=br#"{"book":{"volumes":{"forms":{"1":{"key":"item/1","bow":0,"lean":0,"end_height":3.45,"face":"timber"}}},"meta":{"project":"Leseprobe","uid":"LOCAL-1","revision":"D"}},"levels":[[1]],"other":[]}"#.to_vec();
         let obj=br#"{"item":{"id":1,"kind":"wall","a":{"x":1.0,"y":0.0},"b":{"x":5.5,"y":0.0},"thick":0.24,"height":3.0,"sill":0.0,"host":0},"parameters":{"wall":{"origin":{"x":1.0,"y":0.0},"tangent":{"x":1.0,"y":0.0},"normal":{"x":0.0,"y":1.0},"length":4.5}}}"#.to_vec();
         let mut img = Image {
             project,
@@ -298,6 +298,41 @@ mod tests {
         let doc = Plan::oeffnen(&file, &stop).unwrap();
         assert_eq!(doc.name, "Leseprobe");
         assert_eq!(doc.teile[0].laenge(), 4.5);
+        assert_eq!(doc.teile[0].art, "Wand");
+        let mut stand = crate::entwurf::Stand::neu(&doc);
+        crate::werk_ui::tests::klickfolge(
+            &doc,
+            &mut stand,
+            &[
+                "Neue Baugruppe",
+                "Wand aus PLAN auswählen",
+                "item/1 als Werkstück übernehmen",
+            ],
+        );
+        let wand = &mut stand.werk.projekt.gruppen[0].teile[0];
+        assert_eq!(wand.mass, [3450., 4500., 240.]);
+        assert!(!wand.holz && wand.material.is_empty());
+        assert!((wand.form.ende[1] + 0.1).abs() < 1e-10);
+        wand.ersatz_z = Some(0.);
+        wand.lage_bestaetigt = true;
+        wand.holz = true;
+        wand.material = "Testholz".into();
+        wand.faser = [0., 1., 0.];
+        assert!(wand.wand_geprueft().is_err());
+        wand.wandabgleich = wand.wandstand();
+        assert!(wand.wand_geprueft().is_ok());
+        stand.werk.projekt.gruppen[0].id = "Holz".into();
+        let path = root.join("wand.json");
+        crate::entwurf::speichern(&path, &doc, &stand).unwrap();
+        let mut neu = crate::entwurf::lesen(&path, &doc).unwrap();
+        assert_eq!(neu, stand);
+        assert!(crate::ausgabe::csv(&neu.werk.projekt, "Probe").contains("Wandzuschnitt"));
+        assert!(crate::bericht::bericht(&neu.werk, &doc).contains("Wandansicht außen und innen"));
+        neu.werk.projekt.gruppen[0].teile[0].mass[0] -= 5.;
+        assert!(neu.werk.projekt.gruppen[0].teile[0]
+            .wand_geprueft()
+            .is_err());
+        fs::remove_file(path).unwrap();
         assert_eq!(doc.bezug.revision, "D · Stand 1");
         assert!(!doc.bezug.beispiel);
         assert!(Plan::oeffnen(&file, &AtomicBool::new(true)).is_err());

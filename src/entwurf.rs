@@ -88,7 +88,10 @@ pub fn eigen(path: &Path) -> Result<Option<Plan>, String> {
     }
     Ok(None)
 }
-pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
+pub fn revision(
+    path: &Path,
+    p: &Plan,
+) -> Result<(crate::werk::Projekt, crate::werk::Projekt), String> {
     p.aktuell()?;
     let d = datei(path)?;
     if d.quelle.beispiel
@@ -102,6 +105,7 @@ pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
     if !m.begrenzt() {
         return Err("Projekt zu groß.".into());
     }
+    let vorher = m.clone();
     for t in m.gruppen.iter_mut().flat_map(|x| &mut x.teile) {
         if let Some(id) = &t.plan_id {
             if p.index(id).is_none() {
@@ -117,6 +121,7 @@ pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
                 t.planraum = neu.planraum;
                 t.ersatz_z = None;
             }
+            t.wandabgleich.clear();
             for s in &mut t.aufspannungen {
                 s.bestaetigt = false;
             }
@@ -126,7 +131,7 @@ pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
     }
     m.pruefer.clear();
     m.nachweis.clear();
-    Ok(m)
+    Ok((vorher, m))
 }
 fn datei(path: &Path) -> Result<Datei, String> {
     let f = fs::File::open(path).map_err(|e| e.to_string())?;
