@@ -68,6 +68,12 @@ Astra kann Befunde prüfen, Rückfragen formulieren, Bohrungen vorschlagen oder 
 
 Unter **Lokales Modell** sind Port und Modellname editierbar. Der Start übernimmt `KIONOV_ASTRA_PORT` und `KIONOV_ASTRA_MODEL` oder verwendet 18473 und grat. Der Alias grat nutzt JSON-Schema, andere Modelle benötigen OpenAI-kompatible Werkzeugaufrufe. Die Anwendung ruft per curl nur 127.0.0.1 auf, ohne Proxy oder Weiterleitung. Verwende ausschließlich einen lokalen Server ohne externe Weiterleitung. Ein verworfener Aufruf kann bis zum Zeitlimit weiterlaufen. Ohne Dienst bleiben Fachwerte und lokale Regeln bedienbar.
 
+### Mehrschichtige Decken und Wandformen aus PLAN
+
+BIM-12 ist eine eigene Decke. Ohne PLAN-Token trägt sie die lokale Fachreferenz `Projektkennung/decke/ID`. Sie kann keinen CAD-Fokus im PLAN-Auftrag ersetzen. Bei einer einzelnen ebenen Tragschicht übernimmt timber deren Stoffschlüssel, Dicke und Unterkante einschließlich der darunterliegenden Schichten. Rechteckige, achsparallele Öffnungen werden nur übernommen, wenn sie die Tragschicht betreffen. Die anderen Schichten bleiben Quelldaten. Bei möglichen räumlichen Überschneidungen mit einfachen Platten prüfe die Auswahl und entferne doppelte Teile. Der Entwurfs-CSV weist für widersprüchliche Positionen keine Mengen aus. Wenn du allein die einfache Platte verwendest, erfasse ihre Geometrie und den Nachweis der Abgrenzung.
+
+Bei Gefälle, Randanschlüssen, freien Öffnungen, unklarer Tragschicht oder einer BIM-10-Wandform zeigt **PLAN-Quelldaten in Metern** die Originaldaten. Die Übernahme lässt die Werkstückmaße offen. Erfasse nur nachweislich darstellbare Ersatzgeometrie mit Versatz, Profil, Bearbeitungen und Beleg. Eine nicht abbildbare gekrümmte Wand bleibt offen. Beim Wechsel der Quellgeometrie entfällt der alte Formbeleg. Prüfe eigene Maße und Aufspannungen erneut.
+
 ## Werkzeugzugang prüfen
 
 Öffne unter **Bearbeiten** eine Bohrung oder unter **Profil, Stirnschnitte und Abträge** einen Schlitz oder eine Ausklinkung. Aktiviere **Werkzeug und Zugang erfassen**. Trage die Werkzeugkennung, Schneidendurchmesser, Ausladung bis zum Halter, Halterdurchmesser und -länge, Anfahrweg und Mindestabstand in mm ein. Alle Maße müssen positiv sein. Fehlende Angaben sperren das Werkstattpaket. Sie lassen sich auch nach dem Wiederöffnen ergänzen.
@@ -76,13 +82,34 @@ Wähle die tatsächliche Arbeitsphase. **Einzelteil vor Montage** prüft die Bea
 
 Die Ansicht zeigt die Anfahrt bis zum Ziel und markiert offene Stellen rot. Im Befund stehen Projektkoordinaten, betroffene Positionen und der geforderte Abstand. Bei zwei Bearbeitungen gilt für den Materialsteg der größere Mindestabstand. Die Prüfung umfasst alle erfassten Bearbeitungen unabhängig von der Reihenfolge. Ändere Werkzeug, Lage oder Zugang und kontrolliere das aktualisierte Ergebnis. Stückliste und Bericht enthalten die Werkzeugprüfung. Prüfzeilen zählen keine zusätzlichen Teile.
 
-Die Hüllprüfung modelliert gerade zylindrische Bohrer mit ebenen Enden, den Halter als Zylinder und Fräswege als umschließende Quader. Für Nachbarteile gilt die konvexe Außenhülle des Profils einschließlich Stirnschnitten. Aussparungen, konkave Bereiche und freie Bohrwege im Nachbarteil zählen vorsorglich als belegt. Bei nicht nachgewiesener Trennung bleibt die Stelle offen. Diese Prüfung bewertet weder Spannmittel, Maschinenkinematik, Werkzeugspitzen, Schneidenlängen und Innenradien noch statische Randabstände. Sie erteilt keine Maschinenfreigabe.
+Die Hüllprüfung modelliert gerade zylindrische Bohrer mit ebenen Enden, den Halter als Zylinder und Fräswege als umschließende Quader. Für Nachbarteile gilt die konvexe Außenhülle des Profils einschließlich Stirnschnitten. Aussparungen, konkave Bereiche und freie Bohrwege im Nachbarteil zählen vorsorglich als belegt. Bei nicht nachgewiesener Trennung bleibt die Stelle offen. Die zusätzliche Bewegungsprüfung ist unten beschrieben. Werkzeugspitzen, Schneidenlängen, Innenradien und statische Randabstände brauchen eigene Nachweise. Sie erteilt keine Maschinenfreigabe.
 
 Beim JSON-Import kann jede Bohrung und jeder Abtrag ein Objekt `werkzeug` enthalten. Für `zugang` sind `Start` und `Ende` oder bei Abträgen `-X`, `+X`, `-Y`, `+Y`, `-Z`, `+Z` vorgesehen. Ein synthetisches Eingabebeispiel für einen Bohrer folgt.
 
 ```json
 {"kennung":"D8","durchmesser":8,"ausladung":28,"halter_d":16,"halter_l":30,"anfahrt":10,"abstand":1,"zugang":"Start","vor_montage":true}
 ```
+
+## Aufspannungen und Maschinenbewegung
+
+1. Öffne am Teil **Aufspannungen und Maschinenlage**. Erfasse je Rüstung eine eindeutige Kennung, Maschine, Rüstplanrevision und Beleg. Werkstücknullpunkt und Drehung legen das lokale Teil im Maschinenraum fest. Es gilt zuerst X, dann Y, dann Z in Grad. Die Einbaulage im Bauwerk bleibt unverändert.
+2. Trage die belegten unteren und oberen Verfahrgrenzen der Werkzeugspitze in Maschinen-XYZ, den Parkpunkt und die feste Zustellrichtung zum Werkstück ein. Der zylindrische Maschinenkopf schließt direkt an den Halter an. Gib seine einhüllende Länge und seinen Durchmesser in mm an.
+3. Erfasse jede Spannzone als achsparallelen Quader im Maschinenraum mit kleinster Ecke und drei positiven Maßen. Mindestens eine Flächenmitte muss auf einer äußeren Stützebene des Werkstücks im verbleibenden Material anliegen. Verwende weitere Zonen für störende Teile der Vorrichtung. Bestätige vollständige Geometrie und Grenzen anhand des Belegs. Bei einer Änderung entfällt diese Bestätigung.
+4. Aktiviere am Werkzeug **Arbeitsfolge und Rückzug erfassen**. Trage die Aufspannungskennung und eine eindeutige positive Schrittnummer je Teil ein. Die Reihenfolge darf Lücken haben. Einzelteilarbeiten liegen vor Montagearbeiten. Unterschiedliche Phasen benötigen getrennte Aufspannungen. Rückzug und Anfahrweg sind positive Abstände von der Eintrittsfläche. Für Umfahrungen ergänze Zwischenpunkte in Maschinen-XYZ in Fahrtrichtung.
+5. Unter **Prüfen** stehen die Wege vom Parkpunkt über Anfahrt und Bearbeitung bis zum Rückzug und zurück zum Parkpunkt. Jeder Schritt beginnt und endet dort. Die Prüfung umfasst die vollständigen linearen Bewegungen des Werkzeugs, Halters und Maschinenkopfs. Bei Fräsungen deckt die Prüfung zusätzlich die gesamte rechteckige Fläche der Fräsermittelpunkte beim Zustellen und Abheben ab. Die seitlichen Wege zur Mitte auf Anfahr- und Rückzugshöhe liegen in dieser Hülle. Der Befund markiert die erste nicht sicher trennbare Position der Werkzeugspitze pro Wegsegment und Objekt. Bei Fräshüllen ist dies die Mittelbahn der betroffenen Ebene. Die Koordinaten beschreiben die Werkzeugposition, keinen gemessenen Kontaktpunkt.
+6. Speichere einen Vergleichsstand vor der Korrektur. Prüfe unter **Revisionen** die veränderten Befunde und speichere den Fachentwurf. Bericht, Stückliste und signierbarer Prüfstand verwenden dieselbe Folge. Unvollständige Altstände lassen sich ergänzen. Unbekannte Geometrie, fehlende Bestätigung, unzureichende Abstände und unzulässige Wege sperren das Werkstattpaket.
+
+Beim freien JSON-Import steht `aufspannungen` je Teil und `schritt` im jeweiligen Werkzeug. Die folgenden Werte sind synthetisch und bilden keinen Maschinenbeleg.
+
+```json
+{"aufspannungen":[{"id":"A","maschine":"XYZ","revision":"R1","beleg":"","nullpunkt":[0,0,0],"drehung":[0,0,0],"min":[-200,-200,-200],"max":[200,200,200],"park":[10,10,-50],"zustellung":[0,0,1],"kopf_d":20,"kopf_l":30,"zonen":[{"id":"Backe","min":[-10,10,5],"mass":[10,10,10]}],"bestaetigt":false}]}
+```
+
+```json
+{"schritt":{"nummer":10,"aufspannung":"A","rueckzug":12,"hin":[],"zurueck":[]}}
+```
+
+Die Prüfung gilt für eine feste Spindelrichtung je Aufspannung. Umspannen, Werkzeugwechsel am Parkpunkt, Drehachsen, Spannkräfte und Maschinensteuerung liegen außerhalb der Berechnung. Für abweichende Kinematik oder unvollständige Hüllen die Bestätigung offen lassen. Die Anwendung prüft die Belegreferenz auf Vorhandensein. Die inhaltliche Prüfung des Belegs obliegt der verantwortlichen Person.
 
 ## Ausgaben und Berechtigung
 

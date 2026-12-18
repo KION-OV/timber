@@ -29,7 +29,7 @@ pub fn cross(a: V, b: V) -> V {
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn rotate(mut v: V, r: V, inv: bool) -> V {
+pub(crate) fn rotate(mut v: V, r: V, inv: bool) -> V {
     for i in 0..3 {
         let k = if inv { 2 - i } else { i };
         let (a, b) = ((k + 1) % 3, (k + 2) % 3);
@@ -60,7 +60,7 @@ daten!(Bohrung {
     quelle: String,
     achse: Achse
 });
-daten!(Teil{#[serde(default)] planraum:Option<crate::plan::raum::Raum>,#[serde(default)] ersatz_z:Option<f64>,#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
+daten!(Teil{#[serde(default,skip_serializing_if="String::is_empty")] formbeleg:String,#[serde(default,skip_serializing_if="Vec::is_empty")] aufspannungen:Vec<crate::werkzeug::maschine::Aufspannung>,#[serde(default)] planraum:Option<crate::plan::raum::Raum>,#[serde(default)] ersatz_z:Option<f64>,#[serde(default)] form:crate::kontur::Kontur,id:String,revision:String,plan_id:Option<String>,material:String,holz:bool,faser:V,mass:V,ursprung:V,drehung:V,lage_bestaetigt:bool,bohrbild_vollstaendig:bool,bohrungen:Vec<Bohrung>});
 daten!(Stift{id:String,revision:String,typ:String,achse:Achse,teile:Vec<String>});
 daten!(Gruppe{id:String,revision:String,toleranz:Option<f64>,teile:Vec<Teil>,stifte:Vec<Stift>});
 daten!(Projekt{name:String,gruppen:Vec<Gruppe>,nachweis:String,pruefer:String});
@@ -69,7 +69,7 @@ daten!(Fund{material_mm:Vec<(f64,f64)>,gruppe:String,stift:String,teil:String,bo
 fn gut(x: f64) -> bool {
     x.is_finite() && x.abs() <= 1e9
 }
-fn v_ok(v: V) -> bool {
+pub(crate) fn v_ok(v: V) -> bool {
     v.into_iter().all(gut)
 }
 impl Achse {
@@ -105,6 +105,7 @@ impl Teil {
     }
     pub fn verknuepfen(&mut self, id: String, r: crate::plan::raum::Raum) {
         let vorher = self.einbau();
+        self.formbeleg.clear();
         self.plan_id = Some(id);
         self.planraum = Some(r);
         self.ersatz_z = None;
@@ -120,7 +121,10 @@ impl Teil {
         rotate(sub(v, self.einbau()), self.drehung, true)
     }
     pub fn geometrie(&self) -> bool {
-        self.lage_bestaetigt
+        self.planraum
+            .as_ref()
+            .is_none_or(|r| r.hinweis.is_empty() || !self.formbeleg.trim().is_empty())
+            && self.lage_bestaetigt
             && self.form_ok()
             && self.basis().is_some_and(v_ok)
             && v_ok(self.ursprung)
@@ -273,6 +277,11 @@ impl Gruppe {
             e.push("Kennungen fehlen oder sind doppelt".into());
         }
         for t in &self.teile {
+            if let Some(r) = &t.planraum {
+                if !r.hinweis.is_empty() && t.formbeleg.trim().is_empty() {
+                    e.push(format!("{} · {}", t.id, r.hinweis))
+                }
+            }
             if !t.form_ok() {
                 e.push(format!(
                     "{} · Profil, Stirnschnitt oder Abtrag ungültig",
@@ -356,10 +365,24 @@ impl Projekt {
                 .filter(|x| !x.offen.is_empty())
                 .map(|x| x.text()),
         );
+        let mut platten: Vec<(&String, &crate::plan::raum::Raum)> = vec![];
         let mut referenzen = BTreeSet::new();
         for g in &self.gruppen {
             for t in &g.teile {
                 if let Some(id) = &t.plan_id {
+                    if let Some(r) = &t.planraum {
+                        if matches!(
+                            r.art.as_str(),
+                            "BIM-12" | "Decke" | "Bodenaufbau" | "Dachplatte"
+                        ) {
+                            for &(alt, x) in &platten {
+                                if crate::plan::raum::bim::konflikt(r, x) {
+                                    e.push(format!("Mögliche Doppelzählung {alt} und {id} · Plattenbezug bereinigen"));
+                                }
+                            }
+                            platten.push((id, r));
+                        }
+                    }
                     if !referenzen.insert(id) {
                         e.push(format!("PLAN-Objekt {id} mehrfach gezählt"));
                     }
@@ -375,13 +398,36 @@ impl Projekt {
         );
         e
     }
+    pub fn menge_offen(&self, t: &Teil) -> bool {
+        let Some(id) = &t.plan_id else { return false };
+        let Some(r) = &t.planraum else { return true };
+        (!r.hinweis.is_empty() && t.formbeleg.trim().is_empty())
+            || self.gruppen.iter().flat_map(|g| &g.teile).any(|x| {
+                !std::ptr::eq(x, t)
+                    && (x.plan_id.as_ref() == Some(id)
+                        || x.planraum
+                            .as_ref()
+                            .is_some_and(|a| crate::plan::raum::bim::konflikt(r, a)))
+            })
+    }
     pub fn begrenzt(&self) -> bool {
         self.gruppen.len() <= 256
             && self.gruppen.iter().all(|g| {
-                g.teile
-                    .iter()
-                    .all(|t| t.form.yz.len() <= 128 && t.form.abtrag.len() <= 128)
-                    && g.teile.len() <= 500
+                g.teile.iter().all(|t| {
+                    t.bohrungen
+                        .iter()
+                        .filter_map(|x| x.werkzeug.as_ref())
+                        .chain(t.form.abtrag.iter().filter_map(|x| x.werkzeug.as_ref()))
+                        .all(|w| {
+                            w.schritt
+                                .as_ref()
+                                .is_none_or(|a| a.hin.len() <= 64 && a.zurueck.len() <= 64)
+                        })
+                        && t.aufspannungen.len() <= 64
+                        && t.aufspannungen.iter().all(|s| s.zonen.len() <= 128)
+                        && t.form.yz.len() <= 128
+                        && t.form.abtrag.len() <= 128
+                }) && g.teile.len() <= 500
                     && g.stifte.len() <= 500
                     && g.stifte.iter().all(|s| s.teile.len() <= 100)
                     && g.teile.iter().map(|t| t.bohrungen.len()).sum::<usize>() <= 5000

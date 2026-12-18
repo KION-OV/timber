@@ -71,7 +71,38 @@ pub fn bericht(w: &Werk, p: &Plan) -> String {
     let mut out=String::from("<!doctype html><html lang='de'><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Prüfbericht Holzbau</title><style>body{font:14px system-ui;color:#172a43;max-width:960px;margin:3em auto;overflow-wrap:anywhere}h2{border-top:2px solid #00788c;padding-top:1em}table{border-collapse:collapse;width:100%}td,th{padding:.5em;border-bottom:1px solid #cedae6;text-align:left}section,tr{break-inside:avoid}svg{background:#f4f8fa;width:100%;max-height:230px}.note{white-space:pre-wrap}small{color:#486078}@page{margin:18mm}</style><body><strong>KIONOV.timber · Prüfentwurf · Werkstatt gesperrt</strong>");
     let _=write!(out,"<h1>{}</h1><p>{} · {}<br><small>{}</small></p><p class='note'>{}</p><p>Maße in mm · Projektkoordinaten XYZ · Z nach oben</p>",html(&m.name),html(&p.bezug.projekt_id),html(&p.bezug.revision),html(&p.bezug.digest),html(&w.text));
     out.push_str("<h2>Werkzeugprüfung</h2>");
+    for g in &m.gruppen {
+        for t in &g.teile {
+            for s in &t.aufspannungen {
+                let _=write!(out,"<h3>{} / {} · {} · {} · Revision {}</h3><p>Beleg {} · Nullpunkt {:?} · Drehung {:?}° · Park {:?} · Grenzen {:?} bis {:?} mm</p>",html(&g.id),html(&t.id),html(&s.id),html(&s.maschine),html(&s.revision),html(&s.beleg),s.nullpunkt,s.drehung,s.park,s.min,s.max);
+                for z in &s.zonen {
+                    let _ = write!(
+                        out,
+                        "<p>Spannzone {} · Ecke {:?} · Maße {:?} mm</p>",
+                        html(&z.id),
+                        z.min,
+                        z.mass
+                    );
+                }
+            }
+        }
+    }
     for f in m.werkzeugpruefung() {
+        if !f.maschine.fahrten.is_empty() {
+            let _=write!(out,"<h3>{}</h3><table><tr><th>Phase</th><th>Start XYZ</th><th>Ziel XYZ</th><th>Verfahrbereich in mm</th></tr>",html(&f.text()));
+            for x in &f.maschine.fahrten {
+                let _ = write!(
+                    out,
+                    "<tr><td>{}</td><td>{:.3?}</td><td>{:.3?}</td><td>{:.3?} bis {:.3?}</td></tr>",
+                    html(&x.phase),
+                    x.von,
+                    x.bis,
+                    x.minimum,
+                    x.maximum
+                );
+            }
+            out.push_str("</table>");
+        }
         let _ = write!(
             out,
             "<p>{}<br><small>{}</small></p>",
@@ -88,7 +119,11 @@ pub fn bericht(w: &Werk, p: &Plan) -> String {
             let _ = write!(
                 out,
                 "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:?}</td><td>{}</td></tr>",
-                html(&t.id),
+                if m.menge_offen(t) {
+                    format!("{} · Menge offen", html(&t.id))
+                } else {
+                    html(&t.id)
+                },
                 html(&t.revision),
                 html(&t.material),
                 t.mass,

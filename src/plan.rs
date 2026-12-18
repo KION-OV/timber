@@ -56,6 +56,10 @@ struct Header {
 }
 #[derive(Deserialize)]
 struct Book {
+    #[serde(default)]
+    decken: raum::bim::Decken,
+    #[serde(default)]
+    volumes: raum::bim::Volumen,
     meta: Meta,
     #[serde(default)]
     house: Option<Haus>,
@@ -236,6 +240,7 @@ impl Plan {
                 }
             }
         }
+        let mut waende = vec![];
         let mut teile = Vec::with_capacity(bild.rows.len());
         for (token, row) in &bild.rows {
             if stop.load(Ordering::Relaxed) {
@@ -267,6 +272,9 @@ impl Plan {
                     return Err(format!("Widersprüchliche Wand für {token}."));
                 }
             }
+            if kind == "wall" {
+                waende.push((e.id, token.clone()));
+            }
             teile.push(Bauteil {
                 token: token.clone(),
                 art: typ.into(),
@@ -283,7 +291,26 @@ impl Plan {
         if !ids.is_empty() {
             return Err("Der Plan enthält unaufgelöste Referenzen.".into());
         }
-        haus.zuordnen(n, h.other, &mut teile, vorhanden)?;
+        let mut other = h.other;
+        haus.zuordnen(
+            n,
+            other
+                .iter()
+                .filter(|e| !e.slot.starts_with("decke/"))
+                .cloned()
+                .collect(),
+            &mut teile,
+            vorhanden,
+        )?;
+        h.book.decken.lesen(
+            &haus,
+            &h.book.meta.uid,
+            n,
+            &mut other,
+            &mut teile,
+            h.book.volumes,
+            &waende,
+        )?;
         let meta = h.book.meta;
         Ok(Self {
             datei: Some(path.to_owned()),

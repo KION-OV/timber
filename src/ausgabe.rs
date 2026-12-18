@@ -46,7 +46,9 @@ pub fn auftrag(p: &Plan) -> Result<Value, String> {
     let b = &p.bezug;
     let r = planauftrag::auftrag("timber", &b.projekt_id, &b.revision, &b.digest)?;
     for id in r["focus"].as_array().ok_or("Auswahl fehlt")? {
-        if p.index(id.as_str().ok_or("Kennung fehlt")?).is_none() {
+        if p.index(id.as_str().ok_or("Kennung fehlt")?)
+            .is_none_or(|i| p.teile[i].raum.lokal)
+        {
             return Err(format!("Unbekanntes PLAN-Objekt {id}"));
         }
     }
@@ -164,6 +166,16 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
                     zelle(&t.id)
                 );
             }
+            if m.menge_offen(t) {
+                out += &format!(
+                    "{kopf};{};{};Menge offen;PLAN-Bezug prüfen;;;;;;;;;;{};{}\r\n",
+                    zelle(&t.id),
+                    zelle(&t.revision),
+                    zelle(t.plan_id.as_deref().unwrap_or_default()),
+                    zelle(&t.id)
+                );
+                continue;
+            }
             let [l, b, h] = t.mass;
             out += &format!(
                 "{kopf};{};{};Teil;{};1;{l};{b};{h};;{:?};;{:?};{};{};\r\n",
@@ -179,7 +191,7 @@ pub fn csv(m: &Projekt, stand: &str) -> String {
                 },
                 zelle(t.plan_id.as_deref().unwrap_or("TIMBER"))
             );
-            let form=serde_json::to_string(&json!({"kontur":t.form,"plan_m":t.planraum,"versatz_mm":t.ursprung,"ersatzZ_mm":t.ersatz_z})).unwrap();
+            let form=serde_json::to_string(&json!({"formbeleg":t.formbeleg,"aufspannungen":t.aufspannungen,"kontur":t.form,"plan_m":t.planraum,"versatz_mm":t.ursprung,"ersatzZ_mm":t.ersatz_z})).unwrap();
             out += &format!(
                 "{kopf};{};{};Profil und Zuschnitt;{};1;;;;;;;;;;{};{}\r\n",
                 zelle(&t.id),
@@ -435,6 +447,7 @@ mod tests {
             teile: vec!["R".into(), "L".into()],
         };
         let werkzeug = crate::werkzeug::Werkzeug {
+            schritt: crate::werkzeug::maschine::schritt(1),
             kennung: "D8".into(),
             durchmesser: 8.,
             ausladung: 28.,
@@ -446,6 +459,7 @@ mod tests {
             vor_montage: Some(true),
         };
         let teil = Teil {
+            aufspannungen: vec![crate::werkzeug::maschine::muster()],
             id: "R".into(),
             revision: "2".into(),
             material: "Holz".into(),
@@ -474,6 +488,10 @@ mod tests {
             bohrungen: vec![],
             ..teil.clone()
         };
+        l.aufspannungen[0].park = [10., 20., 40.];
+        l.aufspannungen[0].zustellung = [0., 0., -1.];
+        l.aufspannungen[0].zonen[0].min = [-10., 10., 1.];
+        l.aufspannungen[0].zonen[0].mass = [10., 10., 3.];
         let (_, _, b) = l.schnitt(&a).unwrap();
         assert!(norm(sub(b.start, [10., 20., 0.])) < 1e-8);
         l.bohrungen.push(Bohrung {
@@ -500,7 +518,49 @@ mod tests {
             pruefer: "Testperson".into(),
             nachweis: "Test".into(),
         };
-        assert!(w.projekt.sperren(&p).is_empty());
+        assert!(
+            w.projekt.sperren(&p).is_empty(),
+            "{:?}",
+            w.projekt.sperren(&p)
+        );
+        let mut versuch = w.clone();
+        let s = &mut versuch.projekt.gruppen[0].teile[0].aufspannungen[0];
+        s.nullpunkt = [100., 30., 50.];
+        s.drehung = [0., 0., 90.];
+        s.park = [90., 0., 30.];
+        s.zonen[0].min = [80., 20., 55.];
+        assert!(
+            versuch.projekt.sperren(&p).is_empty(),
+            "{:?}",
+            versuch.projekt.sperren(&p)
+        );
+        let s = &mut versuch.projekt.gruppen[0].teile[0].aufspannungen[0];
+        s.zonen.push(crate::werkzeug::maschine::Zone {
+            id: "Pratze".into(),
+            min: [88., 19., 8.],
+            mass: [4., 2., 8.],
+        });
+        let f = &versuch.projekt.werkzeugpruefung()[0];
+        assert!(
+            f.maschine
+                .stellen
+                .iter()
+                .any(|x| x.grund.contains("Werkzeug an Spannzone Pratze")
+                    && (x.maschine[1] - 14.).abs() < 0.001),
+            "{f:?}"
+        );
+        assert!(pruefpaket(&versuch, &p).is_err());
+        let s = &mut versuch.projekt.gruppen[0].teile[0].aufspannungen[0];
+        s.zonen.pop();
+        s.max[2] = 69.;
+        assert!(versuch.projekt.werkzeugpruefung()[0]
+            .maschine
+            .stellen
+            .iter()
+            .any(|x| (x.maschine[2] - 70.).abs() < 1e-6));
+        assert!(pruefpaket(&versuch, &p).is_err());
+        versuch.projekt.gruppen[0].teile[0].aufspannungen[0].max[2] = 70.;
+        assert!(pruefpaket(&versuch, &p).is_ok());
         let packet = pruefpaket(w, &p).unwrap();
         let mut probe = w.clone();
         probe.projekt.gruppen[0].teile[0].bohrungen[0].werkzeug = None;

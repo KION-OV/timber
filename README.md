@@ -24,7 +24,7 @@ Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lä
 
 1. Projekt benennen und **Neue Baugruppe** wählen. Unter **Bearbeiten** Teile, Stifte und lokale Bohrungen erfassen oder unter **Austausch** einen Fachstand importieren.
 2. Unter **Prüfen** zwischen Einbaulage, Explosion und Schnitt wechseln. Astra kann einen korrigierbaren Prüftext oder eine Bohrung vorschlagen. Unter **Revisionen** einen Vergleichsstand sichern.
-3. Ergänze für jede Bearbeitung unter **Werkzeug und Zugang erfassen** Werkzeugmaße, Arbeitsphase, Zugang und Mindestabstand. Prüfe die räumlichen Befunde. Über **Ausgabe** Stückliste, Druckbericht oder Prüfstand speichern. Eine Werkstattfassung erfordert die separate Signatur der berechtigten Stelle.
+3. Lege am Teil unter **Aufspannungen und Maschinenlage** den belegten Rüstplan mit Spannzonen und Verfahrgrenzen an. Ergänze für jede Bearbeitung unter **Werkzeug und Zugang erfassen** Werkzeugmaße, Arbeitsphase, Zugang, Mindestabstand, Schrittnummer, Aufspannungskennung und Rückzug. Prüfe die räumlichen Befunde. Über **Ausgabe** Stückliste, Druckbericht oder Prüfstand speichern. Eine Werkstattfassung erfordert die separate Signatur der berechtigten Stelle.
 4. Mit **Strg+S** als neue JSON-Datei sichern und über **Öffnen → Fachentwurf** wieder öffnen. Die [Anleitung](docs/Werkplanung.md) erklärt Eingabefelder, Import, Korrekturlauf und Ausgabe.
 
 ## Mit Astra arbeiten

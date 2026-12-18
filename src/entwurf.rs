@@ -113,8 +113,12 @@ pub fn revision(path: &Path, p: &Plan) -> Result<crate::werk::Projekt, String> {
             if t.planraum.is_none() {
                 t.verknuepfen(id.clone(), neu.planraum.unwrap());
             } else if t.planraum != neu.planraum {
+                t.formbeleg.clear();
                 t.planraum = neu.planraum;
                 t.ersatz_z = None;
+            }
+            for s in &mut t.aufspannungen {
+                s.bestaetigt = false;
             }
             t.lage_bestaetigt = false;
             t.bohrbild_vollstaendig = false;

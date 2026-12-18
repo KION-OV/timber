@@ -49,6 +49,69 @@ fn achse(ui: &mut Ui, a: &mut Achse) {
         zahl(ui, "Ø", &mut a.durchmesser);
     });
 }
+fn wegpunkte(ui: &mut Ui, name: &str, liste: &mut Vec<V>) {
+    ui.push_id(name, |ui| {
+        let mut del = None;
+        for (i, v) in liste.iter_mut().enumerate() {
+            vektor(ui, &format!("{name} {}", i + 1), v);
+            if ui.button(format!("{name} {} entfernen", i + 1)).clicked() {
+                del = Some(i)
+            }
+        }
+        if let Some(i) = del {
+            liste.remove(i);
+        }
+        if ui
+            .add_enabled(liste.len() < 64, Button::new(format!("{name} ergänzen")))
+            .clicked()
+        {
+            liste.push([0.; 3]);
+        }
+    });
+}
+fn aufspannungen(ui: &mut Ui, t: &mut Teil) {
+    let vorher = t.aufspannungen.clone();
+    ui.collapsing("Aufspannungen und Maschinenlage",|ui|{
+ ui.label(txt("Alle Orte in Maschinen-XYZ (mm). Die Verfahrgrenzen gelten für die Werkzeugspitze. Start und Ende jedes Schritts liegen am Parkpunkt."));
+ let mut del=None;
+ for (i,s) in t.aufspannungen.iter_mut().enumerate(){
+ ui.push_id(i,|ui|{
+ let alt=s.clone();
+ ui.separator();
+ feld(ui,"Aufspannung",&mut s.id);
+ feld(ui,"Maschine",&mut s.maschine);
+ feld(ui,"Stand des Rüstplans",&mut s.revision);
+ feld(ui,"Beleg für Grenzen und Spannplan",&mut s.beleg);
+ vektor(ui,"Werkstücknullpunkt",&mut s.nullpunkt);
+ vektor(ui,"Werkstückdrehung °",&mut s.drehung);
+ vektor(ui,"Verfahrgrenze unten",&mut s.min);
+ vektor(ui,"Verfahrgrenze oben",&mut s.max);
+ vektor(ui,"Parkpunkt",&mut s.park);
+ vektor(ui,"Zustellrichtung",&mut s.zustellung);
+ ui.horizontal_wrapped(|ui|{zahl(ui,"Kopf-Ø",&mut s.kopf_d);zahl(ui,"Kopflänge",&mut s.kopf_l);});
+ let mut weg=None;
+ for(k,z) in s.zonen.iter_mut().enumerate(){
+ ui.push_id(("zone",k),|ui|{
+ feld(ui,"Spannzone",&mut z.id);
+ vektor(ui,"Kleinste Ecke",&mut z.min);
+ vektor(ui,"Ausdehnung",&mut z.mass);
+ if ui.button("Zone entfernen").clicked(){weg=Some(k);}
+ });
+ }
+ if let Some(k)=weg{s.zonen.remove(k);}
+ if ui.add_enabled(s.zonen.len()<128,Button::new("Spannzone ergänzen")).clicked(){s.zonen.push(Default::default());}
+ if *s!=alt{s.bestaetigt=false;}
+ ui.checkbox(&mut s.bestaetigt,"Maße, Lage und vollständige Spannmittel gegen Beleg geprüft");
+ if ui.button("Aufspannung entfernen").clicked(){del=Some(i);}
+ });
+ }
+ if let Some(i)=del{t.aufspannungen.remove(i);}
+ if ui.add_enabled(t.aufspannungen.len()<64,Button::new("Aufspannung ergänzen")).clicked(){t.aufspannungen.push(Default::default());}
+ });
+    if vorher != t.aufspannungen {
+        t.bohrbild_vollstaendig = false;
+    }
+}
 fn werkzeug(ui: &mut Ui, w: &mut Option<crate::werkzeug::Werkzeug>, seiten: &[&str]) {
     let mut aktiv = w.is_some();
     if ui
@@ -62,6 +125,25 @@ fn werkzeug(ui: &mut Ui, w: &mut Option<crate::werkzeug::Werkzeug>, seiten: &[&s
         return;
     };
     feld(ui, "Werkzeugkennung", &mut w.kennung);
+    let mut aktiv = w.schritt.is_some();
+    if ui
+        .checkbox(&mut aktiv, "Arbeitsfolge und Rückzug erfassen")
+        .changed()
+    {
+        w.schritt = aktiv.then(Default::default);
+    }
+    if let Some(a) = &mut w.schritt {
+        feld(ui, "Aufspannung am Teil", &mut a.aufspannung);
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Schritt am Teil");
+            ui.add(DragValue::new(&mut a.nummer));
+            zahl(ui, "Rückzug ab Oberfläche (mm)", &mut a.rueckzug);
+        });
+        ui.collapsing("Zwischenpunkte in Maschinen-XYZ", |ui| {
+            wegpunkte(ui, "Anfahrpunkt", &mut a.hin);
+            wegpunkte(ui, "Rückfahrpunkt", &mut a.zurueck);
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         ui.label("Fertigung");
         ui.selectable_value(&mut w.vor_montage, Some(true), "Einzelteil vor Montage");
@@ -162,6 +244,18 @@ fn teil(ui: &mut Ui, t: &mut Teil) {
     vektor(ui, "Länge / Breite / Höhe", &mut t.mass);
     if let Some(r) = &t.planraum {
         ui.label(txt(r.beschreibung()));
+        if let Some(b) = &r.bim {
+            if r.lokal {
+                ui.label(txt("Lokale Fachreferenz ohne CAD-Token"));
+            }
+            ui.collapsing("PLAN-Quelldaten in Metern", |ui| {
+                ui.label(serde_json::to_string_pretty(b).unwrap());
+            });
+        }
+        if !r.hinweis.is_empty() {
+            ui.colored_label(WARNUNG, &r.hinweis);
+            feld(ui, "Nachweis der verwendeten Geometrie", &mut t.formbeleg);
+        }
         if r.basis.is_none() {
             let mut on = t.ersatz_z.is_some();
             if ui
@@ -190,6 +284,7 @@ fn teil(ui: &mut Ui, t: &mut Teil) {
     }
 
     vektor(ui, "Drehung °", &mut t.drehung);
+    aufspannungen(ui, t);
     form(ui, t);
     if lage != (t.mass, t.drehung, t.ursprung) {
         t.lage_bestaetigt = false;
@@ -260,6 +355,10 @@ pub(crate) fn aus_plan(p: &Plan, id: &str) -> Result<Teil, String> {
         revision: p.bezug.revision.clone(),
         ..Default::default()
     };
+    if !t.raum.hinweis.is_empty() {
+        return Ok(teil);
+    }
+    teil.material = t.raum.stoff.clone();
     if !t.raum.umriss.is_empty() {
         teil.mass = [
             t.hoehe * 1000.,
@@ -316,7 +415,7 @@ fn teile(ui: &mut Ui, g: &mut Gruppe, p: &Plan, wahl: Option<&str>) {
  if ui.button("Maße und Orientierung erneut aus PLAN holen").on_hover_text("Ersetzt Rohmaße, Drehung und Plattenprofil. Lokale Versätze und Bohrungen bleiben erhalten.").clicked(){
  if let Ok(neu)=aus_plan(p,id){t.mass=neu.mass;t.drehung=neu.drehung;
  if neu.planraum.as_ref().is_some_and(|r|!r.umriss.is_empty()){t.form=neu.form;}
- t.planraum=neu.planraum;t.lage_bestaetigt=false;t.bohrbild_vollstaendig=false;}
+ t.formbeleg.clear();t.planraum=neu.planraum;t.lage_bestaetigt=false;t.bohrbild_vollstaendig=false;}
  }}
                 teil(ui, t);
                 if ui.button("Teil entfernen").clicked() {
@@ -501,6 +600,11 @@ impl Editor {
  ui.label(txt("Projektkoordinaten in mm · Rot markiert offene Bearbeitungen. Hüllen berücksichtigen keine freien Bereiche in Nachbarteilen."));
  for f in befunde.iter().filter(|f| f.gruppe==g.id){
  ui.colored_label(if f.offen.is_empty(){GUT}else{RED},f.text());
+ if !f.maschine.fahrten.is_empty(){ui.push_id((&f.teil,&f.vorgang),|ui|{
+ ui.collapsing("Maschinenwege und Verfahrbereich",|ui|{
+ for x in &f.maschine.fahrten{ui.label(txt(format!("{} · {:.2?} → {:.2?} mm · Bereich {:.2?} bis {:.2?}",x.phase,x.von,x.bis,x.minimum,x.maximum)));}
+ });
+ });}
  if let Some((a,b))=f.weg{ui.label(txt(format!("Anfahrt {a:.2?} → Ziel {b:.2?} mm")));}
  }
  });
@@ -533,6 +637,28 @@ impl Editor {
                 }
             }
             if let Some(a) = w.verlauf.get(self.aktuell) {
+                let davor = a.werkzeugpruefung();
+                let danach = w.projekt.werkzeugpruefung();
+                for x in &davor {
+                    let neu = danach.iter().find(|y| {
+                        y.gruppe == x.gruppe && y.teil == x.teil && y.vorgang == x.vorgang
+                    });
+                    if neu.is_none_or(|y| hash(y) != hash(x)) {
+                        ui.label(format!(
+                            "{} → {}",
+                            x.text(),
+                            neu.map_or("entfernt".into(), |y| y.text())
+                        ));
+                    }
+                }
+                for y in &danach {
+                    if !davor
+                        .iter()
+                        .any(|x| y.gruppe == x.gruppe && y.teil == x.teil && y.vorgang == x.vorgang)
+                    {
+                        ui.label(format!("Neu · {}", y.text()));
+                    }
+                }
                 let neu = w.projekt.funde();
                 let alt = a.funde();
                 for f in &alt {
@@ -567,6 +693,9 @@ impl Editor {
                             .find(|x| x.id == g.id)
                             .and_then(|x| x.teile.iter().find(|x| x.id == t.id))
                         {
+                            if v.aufspannungen != t.aufspannungen {
+                                ui.label(format!("{} / {} · Aufspannung geändert", g.id, t.id));
+                            }
                             if v != t {
                                 ui.label(format!(
                                     "{} / {} geändert · {} → {}",
@@ -899,10 +1028,21 @@ impl Editor {
     fn ausgabe(&mut self, ui: &mut Ui, w: &mut Werk, p: &Plan) {
         let m = &w.projekt;
         let e = m.sperren(p);
+        band(ui, "Arbeitsfolge und Aufspannungen");
+        for f in m.werkzeugpruefung() {
+            ui.colored_label(if f.offen.is_empty() { GUT } else { RED }, f.text());
+        }
         band(ui, "Stückliste und Bearbeitungen");
         for g in &m.gruppen {
             ui.label(bold(format!("{} · {}", g.id, g.revision), 14.));
             for t in &g.teile {
+                if m.menge_offen(t) {
+                    ui.colored_label(
+                        WARNUNG,
+                        format!("{} · Menge offen, PLAN-Bezug klären", t.id),
+                    );
+                    continue;
+                }
                 ui.label(format!(
                     "1 × {} · {} · {} · {:?} mm · {} Bohrungen",
                     t.id,
@@ -994,5 +1134,83 @@ impl Editor {
         for a in &w.ausgaben {
             ui.label(txt(format!("Ausgabevermerk · {a}")));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ruestplan_im_editor() {
+        let ctx = Context::default();
+        crate::design::style(&ctx);
+        let p = Plan::neu();
+        let mut stand = crate::entwurf::Stand::neu(&p);
+        let mut editor = Editor::default();
+        let mut zeit = 0.;
+        {
+            let mut frame = |events: Vec<Event>| {
+                zeit += 0.4;
+                ctx.run(
+                    RawInput {
+                        time: Some(zeit),
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 1800.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |c| {
+                        CentralPanel::default()
+                            .show(c, |ui| editor.ui(ui, &mut stand.werk, &p, None));
+                    },
+                )
+            };
+            for name in [
+                "Neue Baugruppe",
+                "Teil hinzufügen",
+                "Teil 1",
+                "Aufspannungen und Maschinenlage",
+                "Aufspannung ergänzen",
+                "Spannzone ergänzen",
+            ] {
+                frame(vec![]);
+                let out = frame(vec![]);
+                let pos = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| {
+                        if let eframe::egui::Shape::Text(t) = &s.shape {
+                            t.galley
+                                .text()
+                                .starts_with(name)
+                                .then(|| t.pos + vec2(5., 6.))
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("Bedienelement fehlt · {name}"));
+                for pressed in [true, false] {
+                    frame(vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]);
+                }
+            }
+        }
+        assert_eq!(
+            stand.werk.projekt.gruppen[0].teile[0].aufspannungen[0]
+                .zonen
+                .len(),
+            1
+        );
+        let path = std::env::temp_dir().join(format!("{}-editor.json", p.bezug.projekt_id));
+        crate::entwurf::speichern(&path, &p, &stand).unwrap();
+        let p2 = crate::entwurf::eigen(&path).unwrap().unwrap();
+        assert_eq!(crate::entwurf::lesen(&path, &p2).unwrap(), stand);
+        std::fs::remove_file(path).unwrap();
     }
 }

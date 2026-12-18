@@ -94,7 +94,7 @@ fn main() -> Result<(), String> {
             if !quelle.bezug.beispiel {
                 println!(
                     "{}",
-                    serde_json::json!({"module":"timber","source":quelle.bezug,"groups":s.werk.projekt.gruppen.len(),"findings":s.werk.projekt.funde(),"open":s.werk.projekt.sperren(&quelle)})
+                    serde_json::json!({"module":"timber","source":quelle.bezug,"groups":s.werk.projekt.gruppen.len(),"toolChecks":s.werk.projekt.werkzeugpruefung(),"findings":s.werk.projekt.funde(),"open":s.werk.projekt.sperren(&quelle)})
                 );
                 return Ok(());
             }

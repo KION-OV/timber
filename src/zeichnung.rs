@@ -92,6 +92,37 @@ impl Kamera {
                 .iter()
                 .filter(|f| f.gruppe == g.id && f.teil == t.id)
             {
+                for stelle in &f.maschine.stellen {
+                    let p = add(stelle.projekt, off);
+                    kreise.push((p, 5., RED));
+                    namen.push((p, stelle.grund.clone()));
+                }
+                if let Some(s) = f
+                    .werkzeug
+                    .as_ref()
+                    .and_then(|w| w.schritt.as_ref())
+                    .and_then(|a| t.aufspannungen.iter().find(|s| s.id == a.aufspannung))
+                {
+                    for x in &f.maschine.fahrten {
+                        linien.push((
+                            add(s.projekt(t, x.von), off),
+                            add(s.projekt(t, x.bis), off),
+                            if f.offen.is_empty() { GUT } else { RED },
+                            1.,
+                        ));
+                    }
+                    for z in &s.zonen {
+                        let e = z.ecken(s, t).map(|p| add(p, off));
+                        for k in 0..8 {
+                            for bit in [1, 2, 4] {
+                                if k & bit == 0 {
+                                    linien.push((e[k], e[k | bit], SUB, 1.));
+                                }
+                            }
+                        }
+                        namen.push((e[0], z.id.clone()));
+                    }
+                }
                 let farbe = if f.offen.is_empty() { GUT } else { RED };
                 if let Some((a, b)) = f.weg {
                     linien.push((add(a, off), add(b, off), farbe, 2.5));

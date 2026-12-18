@@ -2,9 +2,11 @@
 use super::{Bauteil, Pt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-#[derive(Deserialize)]
+#[path = "bim.rs"]
+pub mod bim;
+#[derive(Clone, Deserialize)]
 pub(super) struct Eintrag {
-    slot: String,
+    pub(super) slot: String,
     kind: String,
     token: String,
 }
@@ -53,6 +55,14 @@ struct Treppe {
 }
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Raum {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bim: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hinweis: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stoff: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lokal: bool,
     pub geschoss: Option<String>,
     pub ffb: Option<f64>,
     pub lichte: Option<f64>,
@@ -339,6 +349,45 @@ mod tests {
         assert_eq!(t.form.abtrag[0].start[1], 2000.);
         t.ursprung[2] = 15.;
         assert!((t.einbau()[2] - 115.).abs() < 1e-6);
+        let decken:bim::Decken=serde_json::from_value(serde_json::json!({"liste":{"6":{
+ "id":6,"ebene":1,"unterkante":-0.31,"typ":{"schichten":[{"rolle":"unterdecke","stoff":"P","dicke":0.01},{"rolle":"tragschicht","stoff":"CLT","dicke":0.2}]},
+ "kontur":[{"x":0,"y":0},{"x":4,"y":0},{"x":4,"y":5},{"x":0,"y":5}],
+ "oeffnungen":[{"id":7,"schichten":[0],"kontur":[]},{"id":8,"schichten":[1],"kontur":[{"x":1,"y":1},{"x":2,"y":1},{"x":2,"y":2},{"x":1,"y":2}]}]}}})).unwrap();
+        decken
+            .lesen(
+                &h,
+                "B",
+                3,
+                &mut ids(),
+                &mut p.teile,
+                Default::default(),
+                &[],
+            )
+            .unwrap();
+        let b = crate::werk_ui::aus_plan(&p, "B/decke/6").unwrap();
+        assert!(b.planraum.as_ref().unwrap().lokal);
+        assert_eq!(b.form.abtrag.len(), 1);
+        assert_eq!(b.material, "CLT");
+        assert!((b.einbau()[2] - 100.).abs() < 1e-6);
+        assert!(bim::konflikt(
+            t.planraum.as_ref().unwrap(),
+            b.planraum.as_ref().unwrap()
+        ));
+        let einfach = crate::werk_ui::aus_plan(&p, "original-slab/1").unwrap();
+        assert!(!einfach.planraum.as_ref().unwrap().hinweis.is_empty());
+        let m = crate::werk::Projekt {
+            gruppen: vec![crate::werk::Gruppe {
+                teile: vec![einfach, b],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            crate::ausgabe::csv(&m, "Test")
+                .matches("Menge offen")
+                .count(),
+            2
+        );
         let mut bad = ids();
         bad[0].token = bad[1].token.clone();
         assert!(h.zuordnen(3, bad, &mut vec![], true).is_err());

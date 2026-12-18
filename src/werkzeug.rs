@@ -1,11 +1,14 @@
 //! Werkzeughüllen in Einbaulage. Nur eine trennende Ebene mit
 //! ausreichendem Abstand liefert einen positiven Prüfnachweis.
+pub mod maschine;
 use crate::werk::*;
 use serde::{Deserialize, Serialize};
 const EPS: f64 = 1e-6;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Werkzeug {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schritt: Option<maschine::Schritt>,
     pub kennung: String,
     pub durchmesser: f64,
     pub ausladung: f64,
@@ -18,6 +21,7 @@ pub struct Werkzeug {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Befund {
+    pub maschine: maschine::Ergebnis,
     pub gruppe: String,
     pub teil: String,
     pub vorgang: String,
@@ -33,20 +37,48 @@ impl Befund {
         } else {
             format!("Gesperrt · {}", self.offen.join(" / "))
         };
+        let nr = self
+            .werkzeug
+            .as_ref()
+            .and_then(|w| w.schritt.as_ref())
+            .map_or("Schritt offen".to_string(), |a| {
+                format!("{} · Schritt {}", a.aufspannung, a.nummer)
+            });
         format!(
-            "{} / {} / {} · XYZ {:.2?} mm · {status}",
+            "{} / {} / {nr} / {} · XYZ {:.2?} mm · {status}",
             self.gruppe, self.teil, self.vorgang, self.ort
         )
     }
 }
 #[derive(Clone)]
 enum Form {
+    Fahrt {
+        a: V,
+        b: V,
+        radius: f64,
+        weg: V,
+        versatz: Vec<V>,
+    },
     Zylinder(V, V, f64),
     Hull(Vec<V>),
 }
 impl Form {
     fn rand(&self, d: V) -> V {
         match self {
+            Self::Fahrt {
+                a,
+                b,
+                radius,
+                weg,
+                versatz,
+            } => {
+                let p = Self::Zylinder(*a, *b, *radius).rand(d);
+                let v = *versatz
+                    .iter()
+                    .max_by(|a, b| dot(**a, d).total_cmp(&dot(**b, d)))
+                    .unwrap();
+                add(add(p, v), if dot(*weg, d) > 0. { *weg } else { [0.; 3] })
+            }
             Self::Zylinder(a, b, r) => {
                 let n = unit(sub(*b, *a)).unwrap_or_default();
                 let s = dot(n, d);
@@ -332,9 +364,11 @@ impl Projekt {
             .collect();
         let mut out = vec![];
         for (g, t, eigen, ok) in &teile {
-            let jobs = arbeiten(t);
+            let mut jobs = arbeiten(t);
+            jobs.sort_by_key(|j| j.w.and_then(|w| w.schritt.as_ref()).map_or(0, |s| s.nummer));
             for (i, j) in jobs.iter().enumerate() {
                 let mut f = Befund {
+                    maschine: Default::default(),
                     gruppe: g.id.clone(),
                     teil: t.id.clone(),
                     vorgang: j.name.clone(),
@@ -343,6 +377,9 @@ impl Projekt {
                     werkzeug: j.w.cloned(),
                     offen: vec![],
                 };
+                if j.loch.is_some_and(|b| !t.bohrbar(b)) {
+                    f.offen.push("Bohrweg im Material ungeklärt".into());
+                }
                 if !*ok {
                     f.offen.push("Einbaulage oder Profil offen".into())
                 }
@@ -366,6 +403,11 @@ impl Projekt {
                     Err(e) => f.offen.push(e),
                     Ok((w, b)) => {
                         f.weg = Some((b.start, b.ende));
+                        if let Err(e) = maschine::folge(&jobs, w)
+                            .and_then(|_| maschine::pruefen(&mut f, t, j, w, &b, eigen, &teile))
+                        {
+                            f.offen.push(e)
+                        }
                         pruefe(&mut f, &b.halter, eigen, soll, "Halter am eigenen Teil");
                         for (l, other) in jobs.iter().enumerate() {
                             if i != l {
@@ -420,6 +462,7 @@ mod tests {
     #[test]
     fn werkzeug_abstand_und_zugang() {
         let w = Werkzeug {
+            schritt: maschine::schritt(2),
             kennung: "F10".into(),
             durchmesser: 10.,
             ausladung: 28.,
@@ -431,6 +474,7 @@ mod tests {
             vor_montage: Some(false),
         };
         let mut t = Teil {
+            aufspannungen: vec![maschine::muster()],
             id: "T".into(),
             mass: [120., 100., 60.],
             lage_bestaetigt: true,
@@ -468,6 +512,7 @@ mod tests {
         assert!(f[1].offen.iter().any(|e| e.contains("1.000 mm")), "{f:?}");
         let b = &mut p.gruppen[0].teile[0].bohrungen[0];
         b.werkzeug = Some(Werkzeug {
+            schritt: maschine::schritt(1),
             zugang: "Start".into(),
             ..w.clone()
         });
