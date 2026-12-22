@@ -51,6 +51,8 @@ impl Bauteil {
     }
 }
 pub struct Plan {
+    pub raummodell: ansicht3d::plan::Grundlage,
+    pub raumkennung: String,
     pub datei: Option<std::path::PathBuf>,
     pub name: String,
     pub bezug: Bezug,
@@ -60,6 +62,8 @@ pub struct Plan {
 }
 #[derive(Deserialize)]
 struct Header {
+    #[serde(rename = "modelId")]
+    modell: Option<String>,
     #[serde(default)]
     other: Vec<raum::Eintrag>,
     book: Book,
@@ -77,6 +81,8 @@ struct Book {
 }
 #[derive(Deserialize)]
 struct Meta {
+    #[serde(rename = "modelId")]
+    model_id: Option<String>,
     project: String,
     uid: String,
     revision: String,
@@ -116,6 +122,8 @@ pub const BEISPIEL: &str = include_str!("../beispiele/PLAN-P27.json");
 impl Plan {
     pub fn lokal(id: String, name: String) -> Self {
         Self {
+            raummodell: Default::default(),
+            raumkennung: String::new(),
             datei: None,
             name,
             bezug: Bezug {
@@ -203,6 +211,8 @@ impl Plan {
             }
         }
         Self {
+            raummodell: ansicht3d::plan::Grundlage::beispiel(BEISPIEL),
+            raumkennung: d["base"]["modelId"].as_str().unwrap_or_default().into(),
             datei: None,
             name: "Campus Lindenhof".into(),
             bezug: Bezug {
@@ -218,8 +228,29 @@ impl Plan {
     }
     pub fn oeffnen(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
         let (bild, rev) = kplan::load(path, stop)?;
+        // Das geprüfte Abbild wird genau einmal gelesen. Die Ansicht hat
+        // keinen eigenen Dateizugriff und erhält nur die Objektgeometrie.
+        let raummodell = ansicht3d::plan::Grundlage::kplan(
+            &bild.project,
+            bild.rows.iter().map(|(token, row)| ansicht3d::plan::Zeile {
+                token,
+                geschoss: row.floor,
+                lokal: row.local,
+                klasse: &row.class,
+                wand: row.host.as_deref(),
+                daten: &row.payload,
+            }),
+            rev.number,
+            &rev.digest,
+        );
         let h: Header = serde_json::from_slice(&bild.project)
             .map_err(|e| format!("Projektkopf unbekannt. {e}"))?;
+        let raumkennung = h
+            .modell
+            .as_ref()
+            .or(h.book.meta.model_id.as_ref())
+            .unwrap_or(&h.book.meta.uid)
+            .clone();
         let n = h.levels.len();
         if !(1..=512).contains(&n) || h.book.meta.uid.trim().is_empty() {
             return Err("Projekt- oder Geschosskennung fehlt.".into());
@@ -324,6 +355,8 @@ impl Plan {
         )?;
         let meta = h.book.meta;
         Ok(Self {
+            raummodell,
+            raumkennung,
             datei: Some(path.to_owned()),
             name: meta.project,
             bezug: Bezug {

@@ -305,7 +305,7 @@ impl Assistent {
             self.auswahl = key.clone();
         }
         ui.separator();
-        ui.label(bold("Mit Astra sprechen", 14.));
+        ui.label(bold("Mit dem KI-Agenten sprechen", 14.));
         ui.collapsing("Lokales Modell",|ui|{
  ui.label(txt("Nur 127.0.0.1 · Lokaler Server ohne Weiterleitung. Anfrage, Gespräch, Auswahl und Fachwerte der Gruppe werden lokal verarbeitet."));
  ui.add(TextEdit::singleline(&mut self.port).hint_text("Port"));
@@ -320,7 +320,7 @@ impl Assistent {
                 .desired_width(f32::INFINITY),
         );
         if self.auftrag.is_none()
-            && (ui.button("Astra fragen").clicked()
+            && (ui.button("KI-Agent fragen").clicked()
                 || edit.lost_focus() && ui.input(|a| a.key_pressed(Key::Enter)))
         {
             if let Some(port) = self.port.parse::<u16>().ok().filter(|n| {
@@ -362,7 +362,7 @@ impl Assistent {
             }
         }
         if let Some((id, rx)) = &self.auftrag {
-            ui.label(txt("Astra prüft die Anfrage lokal …"));
+            ui.label(txt("Der KI-Agent prüft die Anfrage lokal …"));
             if let Ok(result) = rx.try_recv() {
                 let v = result.and_then(|v| {
                     if *id != hash(&(stand(w, p), &key)) {
@@ -405,13 +405,13 @@ impl Assistent {
                 match v {
                     Ok(a) => {
                         self.dialog.push(format!(
-                            "Astra · {} {}",
+                            "KI-Agent · {} {}",
                             a.text,
                             a.gruppe.as_ref().map(|x| x.2.as_str()).unwrap_or("")
                         ));
                         self.vorschlag = Some(a)
                     }
-                    Err(e) => self.dialog.push(format!("Astra · {e}")),
+                    Err(e) => self.dialog.push(format!("KI-Agent · {e}")),
                 }
                 self.auftrag = None;
             } else if ui.button("Antwort verwerfen").clicked() {
@@ -491,7 +491,7 @@ impl Assistent {
                         w.text = v.text.clone();
                         w.rueckgabe = None;
                         self.dialog
-                            .push("Astra · Änderung lokal übernommen.".into());
+                            .push("KI-Agent · Änderung lokal übernommen.".into());
                         self.vorschlag = None;
                         self.meldung = "Lokal übernommen. Keine Freigabe.".into()
                     }
@@ -544,7 +544,7 @@ mod tests {
             assert!(!antwort.trim().is_empty());
             println!("Rückfrage von Grat · {antwort}");
             info.push(format!("Du · {frage}"));
-            info.push(format!("Astra · {antwort}"));
+            info.push(format!("KI-Agent · {antwort}"));
             v=anfrage(18473,"grat".into(),"Ja, bitte zeig mir die Verschiebung des einzigen Lochs am Riegel wie beschrieben als Vorschau.".into(),info).unwrap();
         }
         assert_eq!(v["name"], "verschieben", "{v}");

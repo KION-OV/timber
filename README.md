@@ -1,5 +1,7 @@
 # KIONOV.timber
 
+[PLAN-Modell in 3D öffnen, schneiden und messen](docs/Ansicht3D.md)
+
 **Holzbau und Werkplanung** · Entwicklungsstand 0.1.0
 
 Holzanschlüsse in eigenen Projekten und auf Basis von KIONOV.plan bearbeiten, Bohrungen räumlich prüfen und Teilelisten, Rückfragen und signierte Werkstattpakete ausgeben.
